@@ -147,7 +147,7 @@ func TestImportIconFromAbsolutePath(t *testing.T) {
 	bad := input()
 	bad.AppName = "proxy.relative"
 	bad.Icon = "icons/logo.png"
-	if _, err := s.Create(bad); err == nil || !strings.Contains(err.Error(), "absolute") {
+	if _, err := s.Create(bad); err == nil || !strings.Contains(err.Error(), "绝对路径") {
 		t.Fatalf("relative path error = %v", err)
 	}
 

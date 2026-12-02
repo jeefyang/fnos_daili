@@ -46,20 +46,95 @@ func newProxy(t *testing.T, c *proxyconfig.Config) *httptest.Server {
 }
 
 func get(t *testing.T, s *httptest.Server, path string, headers map[string]string) *http.Response {
+	return getHost(t, s, path, "", headers)
+}
+
+func getHost(t *testing.T, s *httptest.Server, path, host string, headers map[string]string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest("GET", s.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if host != "" {
+		req.Host = host
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := s.Client().Do(req)
+	client := s.Client()
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("request error: %v", err)
 	}
 	t.Cleanup(func() { resp.Body.Close() })
 	return resp
+}
+
+func lanDirectConfig(t *testing.T, targetURL string) *proxyconfig.Config {
+	t.Helper()
+	c := reverseConfig(t, targetURL, true)
+	c.LanDirect = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate() error: %v", err)
+	}
+	return c
+}
+
+func TestLanDirectRedirectsToOriginalPort(t *testing.T) {
+	s := newProxy(t, lanDirectConfig(t, "http://127.0.0.1:3080"))
+	resp := getHost(t, s, "/foo?q=1", "192.168.1.50:20001", map[string]string{
+		"Accept":         "text/html",
+		"Sec-Fetch-Mode": "navigate",
+	})
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got, want := resp.Header.Get("Location"), "http://192.168.1.50:3080/foo?q=1"; got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
+	}
+}
+
+func TestLanDirectKeepsRemoteTargetAddress(t *testing.T) {
+	s := newProxy(t, lanDirectConfig(t, "http://192.168.123.1:8080"))
+	resp := getHost(t, s, "/foo?q=1", "192.168.1.50:20001", map[string]string{
+		"Accept":         "text/html",
+		"Sec-Fetch-Mode": "navigate",
+	})
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got, want := resp.Header.Get("Location"), "http://192.168.123.1:8080/foo?q=1"; got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
+	}
+}
+
+func TestLanDirectLeavesExternalAndXHRAlone(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("proxied"))
+	}))
+	defer target.Close()
+	s := newProxy(t, lanDirectConfig(t, target.URL))
+
+	resp := getHost(t, s, "/", "app-main.fnos.net", map[string]string{
+		"Accept":         "text/html",
+		"Sec-Fetch-Mode": "navigate",
+	})
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != "proxied" {
+		t.Fatalf("external status = %d body = %q", resp.StatusCode, body)
+	}
+
+	resp = getHost(t, s, "/api", "192.168.1.50:20001", map[string]string{
+		"Accept":         "application/json",
+		"Sec-Fetch-Mode": "cors",
+	})
+	body, _ = io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != "proxied" {
+		t.Fatalf("xhr status = %d body = %q", resp.StatusCode, body)
+	}
 }
 
 func TestReverseRewriteAndResponse(t *testing.T) {

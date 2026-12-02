@@ -107,6 +107,7 @@ type TargetSpec struct {
     InstallVolume  string     `json:"install_volume"` // 默认 default-volume
     SkipTLSVerify  bool       `json:"skip_tls_verify"`// 仅 reverse + https
     AllowLoopback  bool       `json:"allow_loopback"` // 仅 reverse
+    LanDirect      bool       `json:"lan_direct"`     // 仅 reverse；局域网直连原始地址
     DNSServer      string     `json:"dns_server,omitempty"` // 仅 reverse；留空用系统解析器
     BasicAuth      *BasicAuth `json:"basic_auth,omitempty"`
 }
@@ -134,9 +135,10 @@ type BasicAuth struct {
 | `basic_auth` | 仅 reverse；用户名 1–64 字节，密码 8–72 字节；direct 下出现即校验失败 |
 | `skip_tls_verify` | 仅 reverse + https 有意义；http 下忽略 |
 | `allow_loopback` | 仅 reverse；打开只放行回环，不放行链路本地/多播/端口拒绝 |
+| `lan_direct` | 仅 reverse；局域网导航 302 到目标原始 IP/端口，外网仍反代；见 §7.6.1 |
 | `dns_server` | 仅 reverse；空串 = 用系统解析器；非空必须是 IP 字面量（端口固定 53，不接受 `host:port` 或主机名）；该解析器同时用于目标拦截的解析与出站拨号，TLS SNI / 证书校验仍用原主机名 |
 
-图标不属于 `ProxySpec`，而是 target 的可选附件：API 输入用 `icon_data`（base64 data URL，PNG/JPEG/WebP/BMP/GIF/ICO，≤2MB，≤16M 像素，普通图 ≥64×64、ICO 帧 ≥16×16；非 PNG 一律解码后转 PNG）或 `remove_icon`（二者互斥），输出用 `has_icon`。托管台在保存时把图统一裁成 256 与 64 两档 PNG，存 state 的 `custom_icon_64` / `custom_icon_256`；生成包时替换内置图标。
+图标不属于 `ProxySpec`，而是 target 的可选附件：API 输入用 `icon_data`（base64 data URL，PNG/JPEG/WebP/BMP/GIF/ICO，≤2MB，≤16M 像素，任意尺寸按长边缩放到 256/64，非正方形居中透明留边，ICO 帧 ≥16×16；非 PNG 一律解码后转 PNG）或 `remove_icon`（二者互斥），输出用 `has_icon`。托管台在保存时把图统一按同样规则缩成 256 与 64 两档 PNG，存 state 的 `custom_icon_64` / `custom_icon_256`；生成包时替换内置图标。
 
 `POST /api/favicon` 供“从站点获取”按钮使用：输入 `target_url`、`dns_server`、`skip_tls_verify`、`allow_loopback`（后三者缺省取表单/全局设置），托管台用与代理运行时相同的解析器、目标拦截和 TLS 策略访问目标，先读页面里的 web app manifest（`<link rel=manifest>`，取最大的 `icons[].src`），再读 `<link rel=icon|apple-touch-icon>`（按 `sizes` 从大到小），再试 `/apple-touch-icon.png`、`/apple-touch-icon-precomposed.png`，最后回退 `/favicon.ico`，用 `icon.NormalizeFavicon` 归一化。favicon 解码接受 PNG/JPEG/GIF/BMP/WebP/ICO：ICO 取最大帧，支持 PNG 帧与 32/24/8/4/1 位 BMP 帧（含 AND mask 透明），源图最小 16×16；放大与缩小都走同一套预乘 alpha 的 Mitchell 三次核（透明像素不参与插值，因此既无 CatmullRom 的亮边过冲，也没有把透明区 RGB=0 拖进轮廓的暗边，且不做 alpha 钳位，圆弧保持平滑过渡）。ICO 的 AND mask 始终生效：mask 置位的像素一律透明，即使 32 位帧的 alpha 通道写满了 255（有些编辑器只在 mask 里标透明），而 32 位帧 alpha 全零时按不透明处理、由 mask 决定形状。有些编辑器按 Windows `AlphaBlend` 的约定把 32 位帧存成预乘 alpha（白色边缘像素 alpha 26 会写成 RGB 38,38,38），照直通 alpha 读会得到一圈灰边；解码时按像素特征识别这类帧——软边像素的最大通道值 ≈ alpha（且不低于 64）占软边像素的 3/4 以上——识别到才反预乘（`C' = C*255/A`），直通 alpha 的帧（边缘保持 255,255,255,26）原样不动。成功返回 `{"icon_data": "data:image/png;base64,..."}`（256 档），前端把它当作待保存的 `icon_data`；找不到图标返回 404 `favicon_not_found`，网络/解析失败返回 502 `favicon_failed`。
 
@@ -174,6 +176,7 @@ type BasicAuth struct {
   "dns": "223.5.5.5",
   "tls": { "skip_verify": false },
   "guard": { "allow_loopback": false },
+  "lan_direct": false,
   "basic_auth": {
     "username": "home",
     "password_hash": "$2a$12$....................................................."
@@ -221,6 +224,7 @@ type BasicAuth struct {
         "install_volume": "1",
         "skip_tls_verify": false,
         "allow_loopback": false,
+        "lan_direct": false,
         "basic_auth": { "username": "home", "password_hash": "$2a$12$..." }
       },
       "runtime": {
@@ -391,10 +395,10 @@ checksum=<md5(app.tgz)>
 
 - 写 `service_port=<port>`；`port` 必须是 20000–29999。
 - 不写 `install_type`、`arch`。
-- `desc` 不能含换行；如果用户描述有换行，替换为空格。
+- `desc` 不能含换行；如果用户描述有换行，替换为空格。`desc` 支持 HTML；托管台的版本摘要用 `<br>` 分隔，应用中心按 HTML 渲染为多行。
 - 入口 `url` 固定 `/`，`port` 写十进制端口字符串。
 - 图标：target 有自定义图标时用 `custom_icon_64/256`，否则用内置默认 64/256；`ui/config` 的 `icon` 固定 `images/icon_{0}.png`，`{0}` 原样写，由飞牛按 DPI 代入 64/256。
-- 图标只做「居中裁成正方形 + 缩到 256/64」两件事，不画圆角、不抠图、不铺底色，圆角完全交给显示方（飞牛桌面 / 托管台预览用 CSS `border-radius`）：内置默认图标是铺满整块的不透明方形图（`tools/gen-icons` 不再绘制圆角、不产生透明像素），用户上传与抓取的图标保留源图自带的 alpha，原样交给飞牛合成。
+- 图标只做「按长边缩放到 256 + 居中补成正方形」两件事（非正方形留透明边，保证整张图都在），不画圆角、不抠图、不铺底色，圆角完全交给显示方（飞牛桌面 / 托管台预览用 CSS `border-radius`）：内置默认图标是铺满整块的不透明方形图（`tools/gen-icons` 不再绘制圆角、不产生透明像素），用户上传与抓取的图标保留源图自带的 alpha，原样交给飞牛合成。
 
 ### 5.4 app/ui/config
 
@@ -624,6 +628,15 @@ esac
 - WebSocket 握手同样先校验 Basic Auth；失败返回 401，成功再交给 ReverseProxy 升级。
 - 口令只以 bcrypt 哈希存 config.json 与 state.json；API 永不返回哈希。
 
+### 7.6.1 局域网直连（lan_direct）
+
+- 仅 reverse 且 `config.lan_direct=true`；直连模式忽略该字段。
+- 只处理 GET 顶层导航（`Sec-Fetch-Mode: navigate`，旧浏览器退回 `Accept: text/html`）；API、静态资源、XHR、WebSocket 仍走反代。
+- 访问者在局域网：请求 Host 是私网 IP、localhost、`.local` 或无点主机名，或远端 IP 是私网且非回环；否则（含 FN Connect 域名）继续反代。
+- 局域网导航直接 302 到目标原始地址。目标是回环（localhost/127.0.0.1/::1）时，主机名替换为本次请求的 Host、端口保留目标端口：从 `http://192.168.123.200:20001` 打开会跳到 `http://192.168.123.200:3080`；其他目标（如 `192.168.123.1:8080`）原样跳转。路径与查询串保留，NAS 换 IP 不需重建。
+- 302 在 Basic Auth 之后执行；目标拦截不参与（浏览器直接访问目标）；TLS 由浏览器校验，`skip_tls_verify` 不生效。
+- 目标 host:port 与入口相同则不跳转，避免循环。
+
 ### 7.7 错误页与日志
 
 - 错误页固定 HTML，含状态码、一句通用说明、`X-Request-Id`；不含 target、上游地址、头、堆栈。
@@ -659,6 +672,9 @@ esac
 | POST | `/api/targets` | 创建 draft；返回 id |
 | PUT | `/api/targets/{id}` | 更新；appname 不可改；已安装则标记“需重新应用” |
 | POST | `/api/targets/{id}/apply` | 生成并安装/升级；body `{"kind":"install"|"upgrade"|"reinstall"}`，默认按状态推断 |
+| POST | `/api/targets/{id}/start` | 启动已安装应用并等 running；同步 |
+| POST | `/api/targets/{id}/stop` | 暂停已安装应用；同步 |
+| POST | `/api/targets/{id}/desktop` | 切换入口 `no_display`；body `{"hidden":bool}`；已安装则异步重装并返回 `operation_id`，草稿只保存 |
 | POST | `/api/targets/{id}/delete` | 卸载并删记录；异步 |
 | POST | `/api/targets/{id}/rollback` | 用 last-known-good 重装 |
 | GET | `/api/targets/{id}/icon?size=64` | 返回 target 的自定义图标（PNG）；无自定义图标 404 |
@@ -667,9 +683,11 @@ esac
 | GET | `/api/packages?ids=a,b` | 把多个 target 的当前 fpk 打包成 zip 下载；重名自动加 `-N`，全部没有包时 404 |
 | GET | `/api/apps/{appname}/icon` | 读已安装应用的图标（安装目录 `ui/images/*.png`，优先 256 档，回退 `ICON_256.PNG`/`ICON.PNG`）；无图标 404 |
 | GET | `/api/targets/{id}/log?lines=200` | 返回脱敏后的最近日志 |
-| POST | `/api/targets/{id}/test-target` | 测试连通性；不阻断保存 |
+| POST | `/api/targets/{id}/test-target` | 测试连通性；不阻断保存；本机 LAN IP 会附带回环建议 |
 | POST | `/api/favicon` | 按需抓取目标的站点图标；返回 256 档 `icon_data`（data URL） |
 | POST | `/api/icon-library` | 按显示名称/appname 在 dashboard-icons 查图标；返回 `{icon_data, slug}` |
+| POST | `/api/icon-file` | 按 NAS 绝对路径读取并归一化图标；返回 `{icon_data, path}` |
+| GET | `/api/nas-files?path=` | 浏览存储空间里的文件夹与图片；返回 `{path, parent, roots, entries}` |
 | GET | `/api/appnames/check?appname=` | `{ok, reason}`；查 state + list |
 | GET | `/api/volumes` | `appcenter-cli default-volume` + 常见卷 |
 | GET | `/api/settings` | 全局设置 `{appname_prefix, appname_suffix, dns_server}` |
@@ -690,13 +708,17 @@ esac
 - 系统里已装、但 state 里没有同名应用时，该行动作是「接管（adopt）」：导入后先把那个应用卸载，再用备份重新生成安装包装上，等价于一次重装。这是给“托管台重装了、代理应用还活着”的还原场景准备的；预览里逐行标出，不会静默接管。
 - 端口：文件的 `port` 字段只在导入时用作偏好。托管台先试着绑这个端口，空闲就用它（还原后入口 URL 不变），被占用就在 20000–29999 里重新分配；超出范围的 port 直接判该行不合法。
 - 设置：全量导出带 `settings` 块（appname 前后缀、默认 DNS）。导入时只有请求里 `restore_settings: true` 才应用它，且先生效再规划 appname；默认不动当前设置。
-- 图标字段 `icon`：base64 data URL，或 NAS 上的绝对路径（`file://` 前缀可省）；相对路径直接拒绝，文件超过 2MiB 拒绝，仍走同一套 `icon.Normalize`（PNG/JPEG/WebP/BMP/GIF/ICO）。图标不合法只跳过该行，原因写进预览。
+- 图标字段 `icon`：base64 data URL，或 NAS 上的绝对路径（`file://` 前缀可省）；相对路径直接拒绝，路径文件超过 20MiB 或超过 32M 像素拒绝，走 `icon.NormalizeLocal`（PNG/JPEG/WebP/BMP/GIF/ICO）。图标不合法只跳过该行，原因写进预览。
 - 导出文件 `{schema:1, exported_at, targets:[...]}`，每条的字段与导入接受的一致；默认把自定义图标以 256 档 PNG 的 data URL 写进 `icon`，并标 `icon_source: custom|default`；`basic_auth` 导出 `{username, password_hash}`（bcrypt），因此导回后口令保持原样，导出文件本身含口令哈希，按敏感文件保管。`port`/`state` 只作参考，导入时端口一律重新分配。
 - `settings` 的 prefix/suffix 各 ≤16 字节、合计 ≤24，只允许 ASCII 字母数字 `._-`；prefix 非空时首字符必须是字母或数字；用 `prefix+"app"+suffix` 过一遍 appname 校验。保存只影响新建时建议，已创建的 appname 已锁定。`dns_server` 是新建应用时预填的默认解析器（空 = 系统），只影响之后新建或重新保存的 target，不自动重装已装应用。
 - `network` 从 `X-Daili-Client-IP`（CGI shim 写入）→ `X-Forwarded-For` → `X-Real-IP` → `RemoteAddr` 取第一个合法 IP；私网/回环/链路本地为 `lan=true`，公网为 `false`，取不到为 null。仅用于入口提示，不参与鉴权。
-- `test-target` 用同一目标拦截；请求体可带 `dns_server`（该目标表单里的值），缺省回退全局设置；返回 `{reachable, status, elapsed_ms, error, detail}`；`error` 是稳定类别（`dns_timeout`、`dns_failure`、`connect_failed`、`loopback`、`port` 等），`detail` 是截断到 160 字节、去掉换行的底层错误，只用于排障，不含口令与请求头。测试超时 10s，掩码直连模式跳过目标拦截。
+- `test-target` 用同一目标拦截；请求体可带 `dns_server`（该目标表单里的值）与 `allow_loopback`，缺省回退全局设置；返回 `{reachable, status, elapsed_ms, error, detail, local_target, loopback_ok, suggested_target}`；`error` 是稳定类别（`dns_timeout`、`dns_failure`、`connect_failed`、`loopback`、`port` 等），`detail` 是截断到 160 字节、去掉换行的底层错误，只用于排障，不含口令与请求头。测试超时 10s，掩码直连模式跳过目标拦截。反代模式下若目标是 NAS 本机 LAN IP，首次拨号失败后会再拨 `127.0.0.1` / `[::1]`；回环可达时返回 `local_target=true`、`loopback_ok=true` 与 `suggested_target`（仅 HTTP，避免 HTTPS 证书域名不匹配），前端据此显示“改用回环地址”。
+- `start` / `stop` 只接受已安装状态：start 调用 `appcenter-cli start` 并等到 `running`（最长 60s），stop 调用 `appcenter-cli stop`；结果写回 runtime state，CLI 错误原样映射为 502。
+- `desktop` 只切换已存 spec 的 `no_display`：已安装应用会触发一次完整的重新打包/卸载/安装（异步，返回 `operation_id`），草稿只落盘；操作进行中返回 409。列表按钮据此显示“隐藏桌面 / 显示桌面”。
 - `appnames/check` 规则：正则、保留名、state 冲突、`appcenter-cli list` 冲突。
 - `icon-library` 只在用户点按时执行：body `{appname?, display_name?, dns_server?}`，候选按 display_name、appname、去掉全局前后缀的 appname 依次归一化成 slug（小写、非字母数字折叠成单个 `-`），逐个请求 `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/<slug>.png`（可用 `Config.IconLibraryBase` 覆盖），全程 15s、单个图标 ≤2MB、走固定 DNS 与地址拦截（库地址本身是回环时放行）；命中返回 `{icon_data, slug}`，全不命中 404 `icon_library_not_found`，网络/解码失败 502 `icon_library_failed`。
+- `icon-file` 只在用户点按时执行：body `{path}`；`path` 必须是 NAS 绝对路径（可带 `file://`），只读常规文件、≤20MiB、≤32M 像素，走 `icon.NormalizeLocal`（任意尺寸缩放到 256/64），返回 `{icon_data, path}`；相对路径或不可读文件返回 400。
+- `nas-files` 供“从 NAS 读取”的浏览器使用：不带 `path` 返回存储空间根（`/volN`）；带 `path` 时只列出该目录下的文件夹与图片（png/jpg/jpeg/webp/bmp/gif/ico），跳过隐藏项和符号链接，单目录最多 2000 条；路径必须落在 `/volN` 内，越界返回 400 `outside_roots`。
 - `favicon` 只在用户点按时执行：body `{target_url, dns_server?, skip_tls_verify?, allow_loopback?}`；走同一目标拦截与 DNS 设置，页面最多读 256KiB、单个图标最多 2MiB、总超时 10s、最多 5 跳重定向（可跨源，每跳都过目标拦截与固定 DNS）；先读 web app manifest 的 `icons[]`（最大者优先），再读 `<link rel=icon|apple-touch-icon>`（按声明尺寸从大到小），再试 `/apple-touch-icon.png` 与 `/apple-touch-icon-precomposed.png`，最后试 `/favicon.ico`；manifest 与页面各限 256KiB，manifest 里的 svg 图标跳过；错误文本会去掉 URL 的 query，不把站点 token 写进日志；成功 `{icon_data}`，无图标 404 `favicon_not_found`，网络/解析失败 502 `favicon_failed`。
 - 图标接口只返回 state 里的 PNG 字节；`size=64` 取 64 档，缺省 256 档；`Cache-Control: no-store`，避免换图后浏览器继续用旧图。
 - 创建/更新请求体上限 8MiB，容纳 2MiB 图片的 base64 与 JSON 开销。
@@ -783,9 +805,9 @@ T2 的“端口 bind 预检”恢复：代理入口使用独立端口，分配�
 
 ### 10.1 四步向导
 
-1. **目标**：target_url 输入；test-target 按钮（非阻断）；格式错误才禁用下一步；反代模式显示“目标拦截”提示。
-2. **应用信息**：display_name、appname（编辑时锁定在应用信息页；目标地址在第 1 步可直接改。预填 `全局前缀 + slug + 全局后缀 + "." + 4hex`，默认前缀 `proxy.`；可改，异步 check）、description、图标（上传 PNG/JPEG/WebP/BMP/GIF/ICO，统一转 PNG，≤2MB，≥64×64；或“从站点获取”抓取目标图标，ICO 也接受、16×16 起；或“从图标库获取”按名称查 dashboard-icons；预览 64 档；可恢复默认；编辑时显示当前自定义图标）、version（高级折叠，默认 1.0.0）。新建与编辑用同一个向导，但入口分开：新建从空白开始并停在第 1 步；编辑回填已有 target 后也停在第 1 步（目标可二次编辑），appname 在应用信息页锁定，第 1 步给出“保存后会重新生成并重装，appname 与入口端口不变”的提示；左侧步骤栏可回到已走过的步骤，向前仍逐步骤校验。不再有“新建/编辑”页签。
-3. **入口与高级**：mode（reverse/direct）、ui_type（url/iframe）、all_users（默认 false）、no_display、entry_title、install_volume、skip_tls_verify（仅 https+reverse）、allow_loopback（仅 reverse）、dns_server（仅 reverse；新建时预填全局设置，留空用系统解析器）、Basic Auth（开关 + 用户名/密码，仅 reverse）；端口只读展示（新建时“生成时自动分配”，编辑时显示已分配端口）。
+1. **目标**：target_url 输入；target-test 按钮（非阻断）；格式错误才禁用下一步；反代模式显示“目标拦截”提示。目标地址下方有 `localhost` / `127.0.0.1` 快捷填入（保留当前协议与端口）和“允许本机目标”开关（仅反代模式生效，仍拒绝管理端口）；输入 `localhost` / `*.localhost` / `127.0.0.1` / `::1` 时自动勾选。目标是 NAS 自己的 LAN IP 时，输入即提示 hairpin 风险。保存或导入时，反代模式下若目标是本机 LAN IP 且回环端口可达，自动改用 `127.0.0.1` / `[::1]` 并打开允许本机目标；`localhost` / `*.localhost` 保留原样、按回环处理；回环目标未勾选允许本机目标时校验失败。
+2. **应用信息**：display_name、appname（编辑时锁定在应用信息页；目标地址在第 1 步可直接改。预填 `全局前缀 + slug + 全局后缀 + "." + 4hex`，默认前缀 `proxy.`；可改，异步 check）、description、图标（上传 PNG/JPEG/WebP/BMP/GIF/ICO，任意尺寸按长边缩放到 256×256，非正方形居中透明留边，≤2MB，大图由浏览器先压缩；或“从 NAS 读取”浏览 `/volN` 存储空间并选择图片；或“从站点获取”抓取目标图标，ICO 也接受、16×16 起；或“从图标库获取”按名称查 dashboard-icons；预览按完整图片显示；可恢复默认；编辑时显示当前自定义图标）、version（高级折叠，默认 1.0.0）。新建与编辑用同一个向导，但入口分开：新建从空白开始并停在第 1 步；编辑回填已有 target 后也停在第 1 步（目标可二次编辑），appname 在应用信息页锁定，第 1 步给出“保存后会重新生成并重装，appname 与入口端口不变”的提示；左侧步骤栏可回到已走过的步骤，向前仍逐步骤校验。不再有“新建/编辑”页签。
+3. **入口与高级**：mode（reverse/direct）、lan_direct（默认勾选；仅 reverse；局域网访问时 302 到目标原始 IP/端口，外网仍走反向代理；loopback 目标用当前访问 Host + 原端口，NAS 换 IP 不需重建）、ui_type（url/iframe）、all_users（默认 false）、no_display、entry_title、install_volume、skip_tls_verify（仅 https+reverse）、allow_loopback（仅 reverse）、dns_server（仅 reverse；新建时预填全局设置，留空用系统解析器）、Basic Auth（开关 + 用户名/密码，仅 reverse）；端口只读展示（新建时“生成时自动分配”，编辑时显示已分配端口）。
 4. **确认与生成**：摘要含图标来源（自定义上传/从站点抓取/默认）、DNS 服务器（系统默认或指定 IP）、入口端口与最终 URL；生成按钮；进度 5 步（校验 → 生成包 → 安装 → 启动 → 完成）；失败停在对应步骤，提供下载 fpk、查看日志、重试；成功后 toast 提示并自动回到列表。
 
 ### 10.2 列表

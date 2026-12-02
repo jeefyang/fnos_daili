@@ -70,10 +70,49 @@ func TestNormalizeRejects(t *testing.T) {
 	if _, err := Normalize([]byte("not an image")); err == nil {
 		t.Fatal("text accepted")
 	}
-	if _, err := Normalize(testPNG(t, 32, 32)); err == nil {
-		t.Fatal("small image accepted")
-	}
 	if _, err := Normalize(bytes.Repeat([]byte{0}, MaxUploadBytes+1)); err == nil {
 		t.Fatal("oversized image accepted")
+	}
+}
+
+func TestNormalizeUpscalesSmall(t *testing.T) {
+	set, err := Normalize(testPNG(t, 32, 32))
+	if err != nil {
+		t.Fatalf("32x32 icon rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want int
+	}{{"64", set.Icon64, 64}, {"256", set.Icon256, 256}} {
+		img, err := png.Decode(bytes.NewReader(tc.data))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := img.Bounds().Dx(); got != tc.want {
+			t.Fatalf("%s width = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestNormalizeFitsAspectRatio(t *testing.T) {
+	set, err := Normalize(testPNG(t, 200, 100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(set.Icon256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, a := img.At(128, 4).RGBA(); a != 0 {
+		t.Fatalf("top padding alpha = %d, want transparent", a)
+	}
+	if _, _, _, a := img.At(128, 128).RGBA(); a == 0 {
+		t.Fatal("middle of the image is transparent")
+	}
+	lr, _, _, _ := img.At(8, 128).RGBA()
+	rr, _, _, _ := img.At(248, 128).RGBA()
+	if lr == rr {
+		t.Fatalf("left and right pixels match (%d), aspect ratio was not kept", lr)
 	}
 }

@@ -60,7 +60,7 @@ go run ./cmd/build-fpk \
 
 ```bash
 make manager
-# 产物：dist/daili.manager-1.0.0.fpk
+# 产物：dist/daili.manager-1.5.2.fpk
 ```
 
 等价地，也可以手动交叉编译 `./cmd/manager` 与 `./cmd/proxy`，再运行：
@@ -69,7 +69,7 @@ make manager
 go run ./cmd/build-manager \
   --manager-bin dist/manager-linux-amd64 \
   --proxy-bin dist/proxy-linux-amd64 \
-  --out dist/daili.manager-1.0.0.fpk
+  --out dist/daili.manager-1.5.2.fpk
 ```
 
 托管台的 `config/privilege` 是 `run-as root`，因为它要调用 `appcenter-cli`；代理应用仍是 `run-as package`。
@@ -79,7 +79,7 @@ go run ./cmd/build-manager \
 先装托管台，再从它的界面建代理；也可以手工装任意代理包。把 fpk 传到 NAS，以 root 执行：
 
 ```bash
-sudo appcenter-cli install-fpk -v 1 /path/to/daili.manager-1.0.0.fpk
+sudo appcenter-cli install-fpk -v 1 /path/to/daili.manager-1.5.2.fpk
 sudo appcenter-cli list
 ```
 
@@ -90,9 +90,9 @@ sudo appcenter-cli list
 打开飞牛桌面上的“代理打包器”图标（CGI 入口，也可直接访问
 `https://<NAS>/cgi/ThirdParty/daili.manager/index.cgi/`），点“新建代理”：
 
-1. 填目标 origin（如 `http://192.168.123.200:8021`），可点“测试连通”先探一次 TCP；
-2. 填显示名称，appname 会按设置里的全局前后缀自动建议，可改；可上传应用图标（PNG/JPEG，≥64×64，≤2MB），也可点“从站点获取”按需抓取目标的 favicon（ICO 亦可）；
-3. 选模式（反向代理 / 直连 302）与可见性，端口由托管台从 20000–29999 分配；
+1. 填目标 origin（如 `http://192.168.123.200:8021`），可点“测试连通”先探一次 TCP；目标就在 NAS 本机时，工具会识别本机 LAN IP、提示可能超时，并在回环可达时于保存/导入阶段自动改用 `127.0.0.1` / `[::1]`；`localhost` 保留原样，按回环处理；第 1 步有 `localhost` / `127.0.0.1` 快捷填入；回环目标需要勾选“允许本机目标”；
+2. 填显示名称，appname 会按设置里的全局前后缀自动建议，可改；可上传应用图标（PNG/JPEG/WebP/BMP/GIF/ICO，任意尺寸按长边缩放到 256×256，非正方形居中留边，保证整张图都在；大图会先在浏览器里压缩），也可点“从 NAS 读取”浏览存储空间里的图片，或“从站点获取”按需抓取目标的 favicon（ICO 亦可）；
+3. 选模式（反向代理 / 直连 302）与可见性；反代模式可勾选“局域网内直接打开原始地址”，局域网访问时 302 到目标原始 IP/端口，外网（FN Connect）仍走反向代理；端口由托管台从 20000–29999 分配；
 4. 点“生成并安装”，托管台会打包、调用 `appcenter-cli install-fpk` 并等它 `running`，成功后自动回列表。
 
 列表里的入口可直接点开：
@@ -102,6 +102,8 @@ sudo appcenter-cli list
   （需先在 FN Connect 里发布该应用，规则见 [docs/research/fnos-fnconnect-entry-url.md](docs/research/fnos-fnconnect-entry-url.md)）。
 
 编辑已有应用会从第 1 步开始，目标地址可改；保存即重新打包并重装，appname 与入口端口保持不变。
+
+列表每行还提供“暂停 / 启动”和“隐藏桌面 / 显示桌面”：暂停会调用 `appcenter-cli stop`，入口暂时不可用；隐藏桌面切换入口的 `no_display`，已安装应用会重新打包并重装（期间短暂停止），草稿只保存设置。
 
 列表工具栏的“批量导入”可以一次装一批：选一个 JSON 文件或直接粘贴，先“预览”看哪些会新建、哪些被跳过（appname 冲突、字段不合法、文件内重复），确认后“开始导入”。导入会逐个探测目标、逐个安装，单条失败不影响其余条目；不可达的目标只建为草稿、不安装。JSON 字段与新建表单一致，示例见 [docs/examples/import-targets.json](docs/examples/import-targets.json)。
 

@@ -48,6 +48,12 @@ type Config struct {
 	// InstallRoots overrides where installed apps live; empty means the real
 	// fnOS layout (/vol*/@appcenter and /var/apps). Tests point it at a temp dir.
 	InstallRoots []string
+	// FileRoots overrides the folders the NAS icon browser may list; empty
+	// means the mounted volumes (/vol1, /vol2, ...). Tests point it at a temp dir.
+	FileRoots []string
+	// LocalIPs overrides the host's own address list used to recognize
+	// self-targets; empty means the live interfaces. Tests set it.
+	LocalIPs []string
 }
 
 // Service owns state, operations, and the CLI client.
@@ -102,6 +108,7 @@ type SpecInput struct {
 	InstallVolume string     "json:\"install_volume\""
 	SkipTLSVerify bool       "json:\"skip_tls_verify\""
 	AllowLoopback bool       "json:\"allow_loopback\""
+	LanDirect     bool       "json:\"lan_direct\""
 	DNSServer     string     "json:\"dns_server,omitempty\""
 	BasicAuth     *AuthInput "json:\"basic_auth,omitempty\""
 	IconData      string     "json:\"icon_data,omitempty\""
@@ -138,6 +145,7 @@ type SpecView struct {
 	InstallVolume string    "json:\"install_volume\""
 	SkipTLSVerify bool      "json:\"skip_tls_verify\""
 	AllowLoopback bool      "json:\"allow_loopback\""
+	LanDirect     bool      "json:\"lan_direct\""
 	DNSServer     string    "json:\"dns_server,omitempty\""
 	BasicAuth     *AuthView "json:\"basic_auth,omitempty\""
 	HasIcon       bool      "json:\"has_icon\""
@@ -147,6 +155,7 @@ type SpecView struct {
 type TargetView struct {
 	Spec    SpecView      "json:\"spec\""
 	Runtime state.Runtime "json:\"runtime\""
+	Notice  string        "json:\"notice,omitempty\""
 }
 
 // ListResult is GET /api/targets.
@@ -285,6 +294,7 @@ func loadOrCreateToken(path string) (string, error) {
 
 // Create validates and stores a new draft target.
 func (s *Service) Create(in SpecInput) (TargetView, error) {
+	notice := s.normalizeTargetInput(&in)
 	sp, err := s.specFromInput(in, nil, s.Settings().DNSServer)
 	if err != nil {
 		return TargetView{}, err
@@ -321,11 +331,14 @@ func (s *Service) Create(in SpecInput) (TargetView, error) {
 	if err := s.saveLocked(); err != nil {
 		return TargetView{}, err
 	}
-	return viewOf(t), nil
+	out := viewOf(t)
+	out.Notice = notice
+	return out, nil
 }
 
 // Update replaces the editable spec. appname is immutable.
 func (s *Service) Update(id string, in SpecInput) (TargetView, error) {
+	notice := s.normalizeTargetInput(&in)
 	set, hasIcon, err := iconFromInput(in)
 	if err != nil {
 		return TargetView{}, err
@@ -371,7 +384,9 @@ func (s *Service) Update(id string, in SpecInput) (TargetView, error) {
 	if err := s.saveLocked(); err != nil {
 		return TargetView{}, err
 	}
-	return viewOf(*t), nil
+	out := viewOf(*t)
+	out.Notice = notice
+	return out, nil
 }
 
 // allocatePortLocked picks the lowest free port in the proxy range. The bind
@@ -425,6 +440,7 @@ func (s *Service) specFromInput(in SpecInput, existingAuth *spec.BasicAuth, defa
 		InstallVolume: strings.TrimSpace(in.InstallVolume),
 		SkipTLSVerify: in.SkipTLSVerify,
 		AllowLoopback: in.AllowLoopback,
+		LanDirect:     in.LanDirect,
 		DNSServer:     strings.TrimSpace(in.DNSServer),
 	}
 	if sp.InstallVolume == "" {
@@ -461,7 +477,16 @@ func (s *Service) specFromInput(in SpecInput, existingAuth *spec.BasicAuth, defa
 			sp.BasicAuth = &spec.BasicAuth{Username: username, PasswordHash: string(hash)}
 		}
 	}
-	return spec.NormalizeProxySpec(sp)
+	sp, err := spec.NormalizeProxySpec(sp)
+	if err != nil {
+		return sp, err
+	}
+	if sp.Mode == string(spec.ModeReverse) {
+		if _, host, _, err := targetParts(sp.TargetURL); err == nil && isLoopbackHost(host) && !sp.AllowLoopback {
+			return sp, &spec.Error{Field: "target_url", Message: "本机目标需要勾选“允许本机目标”"}
+		}
+	}
+	return sp, nil
 }
 
 // iconFromInput decodes the optional image from the browser or an import file.
@@ -487,11 +512,16 @@ func iconFromInput(in SpecInput) (icon.Set, bool, error) {
 	if sources == 0 {
 		return zero, false, nil
 	}
-	raw, err := decodeIconInput(in)
+	raw, local, err := decodeIconInput(in)
 	if err != nil {
 		return zero, false, &spec.Error{Field: "icon", Message: err.Error()}
 	}
-	set, err := icon.Normalize(raw)
+	var set icon.Set
+	if local {
+		set, err = icon.NormalizeLocal(raw)
+	} else {
+		set, err = icon.Normalize(raw)
+	}
 	if err != nil {
 		return zero, false, &spec.Error{Field: "icon", Message: err.Error()}
 	}
@@ -499,34 +529,37 @@ func iconFromInput(in SpecInput) (icon.Set, bool, error) {
 }
 
 // decodeIconInput accepts either an inline data URL or an absolute path to an
-// image on the NAS, so exported files and hand-written imports both work.
-func decodeIconInput(in SpecInput) ([]byte, error) {
+// image on the NAS, so exported files and hand-written imports both work. The
+// bool is true when the bytes came from a local path.
+func decodeIconInput(in SpecInput) ([]byte, bool, error) {
 	if strings.TrimSpace(in.IconData) != "" {
-		return decodeIconDataURL(in.IconData)
+		data, err := decodeIconDataURL(in.IconData)
+		return data, false, err
 	}
 	ref := strings.TrimSpace(in.Icon)
 	if strings.HasPrefix(ref, "data:") {
-		return decodeIconDataURL(ref)
+		data, err := decodeIconDataURL(ref)
+		return data, false, err
 	}
 	path := strings.TrimPrefix(ref, "file://")
 	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("icon path must be absolute (got %q)", ref)
+		return nil, false, fmt.Errorf("图标路径必须是 NAS 上的绝对路径（例如 /vol1/1000/icons/app.png）")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("无法读取图标文件：%w", err)
+		return nil, false, fmt.Errorf("无法读取图标文件：%w", err)
 	}
 	defer f.Close()
-	// One byte over the upload limit lets us tell "too large" from "exactly at
-	// the limit" without loading the whole file.
-	data, err := io.ReadAll(io.LimitReader(f, icon.MaxUploadBytes+1))
+	// One byte over the limit lets us tell "too large" from "exactly at the
+	// limit" without loading the whole file.
+	data, err := io.ReadAll(io.LimitReader(f, icon.MaxLocalBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("无法读取图标文件：%w", err)
+		return nil, false, fmt.Errorf("无法读取图标文件：%w", err)
 	}
-	if len(data) > icon.MaxUploadBytes {
-		return nil, fmt.Errorf("图标文件超过 2MiB")
+	if len(data) > icon.MaxLocalBytes {
+		return nil, false, fmt.Errorf("图标文件超过 20MiB")
 	}
-	return data, nil
+	return data, true, nil
 }
 
 func validBcryptHash(hash string) error {
@@ -565,7 +598,7 @@ func sameInstallInput(a, b spec.ProxySpec) bool {
 		a.TargetURL == b.TargetURL && a.Mode == b.Mode && a.EntryTitle == b.EntryTitle &&
 		a.UIType == b.UIType && a.AllUsers == b.AllUsers && a.NoDisplay == b.NoDisplay &&
 		a.InstallVolume == b.InstallVolume && a.SkipTLSVerify == b.SkipTLSVerify &&
-		a.AllowLoopback == b.AllowLoopback && sameAuth(a.BasicAuth, b.BasicAuth)
+		a.AllowLoopback == b.AllowLoopback && a.LanDirect == b.LanDirect && sameAuth(a.BasicAuth, b.BasicAuth)
 }
 
 func sameAuth(a, b *spec.BasicAuth) bool {
@@ -613,7 +646,7 @@ func viewOf(t state.Target) TargetView {
 		Mode: t.Spec.Mode, EntryTitle: t.Spec.EntryTitle, UIType: t.Spec.UIType,
 		Port: t.Spec.Port, AllUsers: t.Spec.AllUsers, NoDisplay: t.Spec.NoDisplay, FileTypes: t.Spec.FileTypes,
 		InstallVolume: t.Spec.InstallVolume, SkipTLSVerify: t.Spec.SkipTLSVerify,
-		AllowLoopback: t.Spec.AllowLoopback, DNSServer: t.Spec.DNSServer,
+		AllowLoopback: t.Spec.AllowLoopback, LanDirect: t.Spec.LanDirect, DNSServer: t.Spec.DNSServer,
 		HasIcon: len(t.CustomIcon256) > 0,
 	}
 	if t.Spec.BasicAuth != nil {

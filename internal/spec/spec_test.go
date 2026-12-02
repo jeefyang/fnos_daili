@@ -47,6 +47,27 @@ func TestNormalizeProxySpecAcceptsIframeAndAuth(t *testing.T) {
 	}
 }
 
+func TestNormalizeProxySpecLanDirect(t *testing.T) {
+	in := validSpec()
+	in.LanDirect = true
+	got, err := NormalizeProxySpec(in)
+	if err != nil {
+		t.Fatalf("NormalizeProxySpec() error: %v", err)
+	}
+	if !got.LanDirect {
+		t.Fatal("lan_direct cleared in reverse mode")
+	}
+
+	in.Mode = "direct"
+	got, err = NormalizeProxySpec(in)
+	if err != nil {
+		t.Fatalf("NormalizeProxySpec(direct) error: %v", err)
+	}
+	if got.LanDirect {
+		t.Fatal("lan_direct kept in direct mode")
+	}
+}
+
 func TestNormalizeProxySpecRejectsInvalid(t *testing.T) {
 	tests := []struct {
 		name  string

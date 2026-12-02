@@ -20,6 +20,7 @@ import (
 	"github.com/jeefyang/fnos_daili/internal/assets"
 	"github.com/jeefyang/fnos_daili/internal/manager"
 	"github.com/jeefyang/fnos_daili/internal/proxy"
+	"github.com/jeefyang/fnos_daili/internal/version"
 )
 
 func main() {
@@ -63,7 +64,7 @@ func runServe(socket string, logger *log.Logger) error {
 	svc, err := manager.New(manager.Config{
 		DataDir:     varDir,
 		DeskDir:     deskDir,
-		Version:     "1.0.0",
+		Version:     version.Version,
 		Platform:    "x86",
 		ProxyBinary: proxyBin,
 		Icon64:      assets.Icon64,

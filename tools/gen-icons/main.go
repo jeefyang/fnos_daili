@@ -59,10 +59,10 @@ func render(size int) *image.NRGBA {
 			v := (float64(py) + 0.5) / float64(w)
 			c := background(u, v)
 			if inArrowRight(u, v) {
-				c = blend(c, color.NRGBA{255, 255, 255, 255}, 0.96)
+				c = blend(c, color.NRGBA{245, 239, 226, 255}, 0.97)
 			}
 			if inArrowLeft(u, v) {
-				c = blend(c, color.NRGBA{94, 234, 212, 255}, 0.96)
+				c = blend(c, color.NRGBA{214, 86, 36, 255}, 0.97)
 			}
 			hi.SetNRGBA(px, py, c)
 		}
@@ -70,34 +70,37 @@ func render(size int) *image.NRGBA {
 	return downsample(hi, size)
 }
 
+// background is the deep petrol field the two route arrows sit on.
 func background(u, v float64) color.NRGBA {
-	t := (u + v) / 2
-	r := lerp(10, 20, t)
-	g := lerp(28, 76, t)
-	b := lerp(54, 116, t)
-	// A soft highlight in the upper-left keeps the icon from looking flat.
-	d := math.Hypot(u-0.28, v-0.22)
-	if d < 0.55 {
-		k := (0.55 - d) / 0.55 * 0.18
-		r += (255 - r) * k * 0.20
-		g += (255 - g) * k * 0.20
-		b += (255 - b) * k * 0.20
+	t := u*0.35 + v*0.65
+	if t < 0 {
+		t = 0
 	}
-	return color.NRGBA{uint8(r), uint8(g), uint8(b), 255}
+	if t > 1 {
+		t = 1
+	}
+	return color.NRGBA{
+		uint8(lerp(24, 11, t)),
+		uint8(lerp(74, 44, t)),
+		uint8(lerp(66, 39, t)),
+		255,
+	}
 }
 
+// The arrows are drawn as a thick shaft fused with a triangle head so they
+// stay legible at 40px.
 func inArrowRight(u, v float64) bool {
-	if u >= 0.22 && u <= 0.69 && math.Abs(v-0.39) <= 0.055 {
+	if u >= 0.20 && u <= 0.65 && math.Abs(v-0.37) <= 0.062 {
 		return true
 	}
-	return u >= 0.61 && u <= 0.82 && math.Abs(v-0.39) <= (0.82-u)*0.86
+	return u >= 0.58 && u <= 0.84 && math.Abs(v-0.37) <= (0.84-u)*0.4423
 }
 
 func inArrowLeft(u, v float64) bool {
-	if u >= 0.31 && u <= 0.78 && math.Abs(v-0.61) <= 0.055 {
+	if u >= 0.35 && u <= 0.80 && math.Abs(v-0.63) <= 0.062 {
 		return true
 	}
-	return u >= 0.18 && u <= 0.39 && math.Abs(v-0.61) <= (u-0.18)*0.86
+	return u >= 0.16 && u <= 0.42 && math.Abs(v-0.63) <= (u-0.16)*0.4423
 }
 
 func blend(dst, src color.NRGBA, a float64) color.NRGBA {

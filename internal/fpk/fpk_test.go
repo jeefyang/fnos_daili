@@ -203,6 +203,37 @@ func TestBuildProxyLayout(t *testing.T) {
 	}
 }
 
+func TestBuildProxyLanDirectConfig(t *testing.T) {
+	opts := testOptions(t)
+	opts.Spec.LanDirect = true
+	var buf bytes.Buffer
+	if _, err := BuildProxy(&buf, opts); err != nil {
+		t.Fatalf("BuildProxy() error: %v", err)
+	}
+	app := readTar(t, readTar(t, buf.Bytes())["app.tgz"])
+	var cfg map[string]any
+	if err := json.Unmarshal(app["config.json"], &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg["lan_direct"] != true {
+		t.Errorf("lan_direct = %v, want true", cfg["lan_direct"])
+	}
+
+	opts.Spec.Mode = "direct"
+	buf.Reset()
+	if _, err := BuildProxy(&buf, opts); err != nil {
+		t.Fatalf("BuildProxy(direct) error: %v", err)
+	}
+	app = readTar(t, readTar(t, buf.Bytes())["app.tgz"])
+	var directCfg map[string]any
+	if err := json.Unmarshal(app["config.json"], &directCfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := directCfg["lan_direct"]; ok {
+		t.Errorf("direct config should omit lan_direct: %+v", directCfg)
+	}
+}
+
 func TestBuildProxyDirectConfig(t *testing.T) {
 	opts := testOptions(t)
 	opts.Spec.Mode = "direct"

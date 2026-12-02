@@ -69,12 +69,18 @@ func buildManagerUIConfig() ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-func buildManagerManifest(platform, version, checksum string) string {
+func buildManagerManifest(platform, version, notes, checksum string) string {
+	desc := "生成并安装任意 ip:port 的飞牛代理应用"
+	notes = strings.Join(strings.Fields(notes), " ")
+	if notes != "" {
+		// fnOS renders desc as HTML; <br> keeps each release summary on its own line.
+		desc = notes + "<br>" + desc
+	}
 	lines := []string{
 		"appname=" + spec.ManagerAppName,
 		"version=" + version,
 		"display_name=代理打包器",
-		"desc=生成并安装任意 ip:port 的飞牛代理应用",
+		"desc=" + desc,
 		"platform=" + platform,
 		"source=thirdparty",
 		"maintainer=fnos_daili",

@@ -33,24 +33,27 @@ type BasicAuth struct {
 
 // ProxySpec is the user-editable description of one generated proxy app.
 type ProxySpec struct {
-	ID            string     `json:"id"`
-	AppName       string     `json:"appname"`
-	DisplayName   string     `json:"display_name"`
-	Description   string     `json:"description"`
-	Version       string     `json:"version"`
-	TargetURL     string     `json:"target_url"`
-	Mode          string     `json:"mode"`
-	EntryTitle    string     `json:"entry_title"`
-	UIType        string     `json:"ui_type"`
-	Port          int        `json:"port"`
-	AllUsers      bool       `json:"all_users"`
-	NoDisplay     bool       `json:"no_display"`
-	FileTypes     []string   `json:"file_types"`
-	InstallVolume string     `json:"install_volume"`
-	SkipTLSVerify bool       `json:"skip_tls_verify"`
-	AllowLoopback bool       `json:"allow_loopback"`
-	DNSServer     string     `json:"dns_server,omitempty"`
-	BasicAuth     *BasicAuth `json:"basic_auth,omitempty"`
+	ID            string   `json:"id"`
+	AppName       string   `json:"appname"`
+	DisplayName   string   `json:"display_name"`
+	Description   string   `json:"description"`
+	Version       string   `json:"version"`
+	TargetURL     string   `json:"target_url"`
+	Mode          string   `json:"mode"`
+	EntryTitle    string   `json:"entry_title"`
+	UIType        string   `json:"ui_type"`
+	Port          int      `json:"port"`
+	AllUsers      bool     `json:"all_users"`
+	NoDisplay     bool     `json:"no_display"`
+	FileTypes     []string `json:"file_types"`
+	InstallVolume string   `json:"install_volume"`
+	SkipTLSVerify bool     `json:"skip_tls_verify"`
+	AllowLoopback bool     `json:"allow_loopback"`
+	// LanDirect makes a reverse-mode app redirect LAN browsers straight to the
+	// target host and port; external access keeps using the proxy.
+	LanDirect bool       `json:"lan_direct"`
+	DNSServer string     `json:"dns_server,omitempty"`
+	BasicAuth *BasicAuth `json:"basic_auth,omitempty"`
 }
 
 type Error struct {
@@ -118,6 +121,9 @@ func NormalizeProxySpec(in ProxySpec) (ProxySpec, error) {
 	out.Mode = strings.ToLower(out.Mode)
 	if out.Mode != string(ModeReverse) && out.Mode != string(ModeDirect) {
 		return out, invalid("mode", "must be reverse or direct")
+	}
+	if out.Mode == string(ModeDirect) {
+		out.LanDirect = false
 	}
 
 	if out.UIType == "" {

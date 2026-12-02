@@ -21,12 +21,13 @@
     iconRemove: false,
     iconFetched: false,
     iconLibrary: false,
+    iconNasPath: '',
     importPlan: null,
     listTab: 'managed',
     selected: {},
     busy: {},
     settings: { appname_prefix: 'proxy.', appname_suffix: '' },
-    network: { known: false, lan: null, client_ip: '' }
+    network: { known: false, lan: null, client_ip: '', local_ips: [] }
   };
 
   function $(id) { return document.getElementById(id); }
@@ -99,9 +100,11 @@
 
   function loadNetwork() {
     return api('/api/network').then(function (n) {
-      state.network = n || { known: false, lan: null };
+      state.network = n || { known: false, lan: null, local_ips: [] };
+      if (!state.network.local_ips) state.network.local_ips = [];
       if (window.__lastList) renderList(window.__lastList);
       renderNetBanner();
+      renderTargetLocalNote();
     }).catch(function () {});
   }
 
@@ -332,6 +335,14 @@
           if (rt.state === 'running' || rt.state === 'installed_not_running') {
             actions.push('<button class="btn sm" data-act="open" data-id="' + esc(sp.id) + '" data-url="' + esc(url) + '" type="button">打开</button>');
           }
+          if (rt.state === 'running') {
+            actions.push('<button class="btn sm" data-act="stop" data-id="' + esc(sp.id) + '" type="button">暂停</button>');
+          } else if (rt.state === 'installed_not_running') {
+            actions.push('<button class="btn sm" data-act="start" data-id="' + esc(sp.id) + '" type="button">启动</button>');
+          }
+          if (rt.state === 'running' || rt.state === 'installed_not_running') {
+            actions.push('<button class="btn sm" data-act="desktop" data-id="' + esc(sp.id) + '" type="button">' + (sp.no_display ? '显示桌面' : '隐藏桌面') + '</button>');
+          }
           actions.push('<button class="btn sm" data-act="edit" data-id="' + esc(sp.id) + '" type="button">编辑</button>');
           actions.push('<button class="btn sm" data-act="apply" data-id="' + esc(sp.id) + '" type="button">' + (rt.state === 'draft' ? '安装' : '重新应用') + '</button>');
           if (rt.last_known_good_path) actions.push('<button class="btn sm" data-act="rollback" data-id="' + esc(sp.id) + '" type="button">回滚</button>');
@@ -392,6 +403,9 @@
     }
     if ($('tabManaged')) $('tabManaged').style.display = name === 'managed' ? '' : 'none';
     if ($('tabUnmanaged')) $('tabUnmanaged').style.display = name === 'unmanaged' ? '' : 'none';
+    var managed = name === 'managed';
+    if ($('importBtn')) $('importBtn').style.display = managed ? '' : 'none';
+    if ($('exportBtn')) $('exportBtn').style.display = managed ? '' : 'none';
   }
 
   function findTarget(id) {
@@ -427,6 +441,42 @@
     } else if (act === 'edit') {
       var t2 = findTarget(id);
       if (t2) startEdit(t2);
+    } else if (act === 'start' || act === 'stop') {
+      if (!findTarget(id)) return;
+      state.busy[id] = act === 'start' ? '启动中…' : '暂停中…';
+      renderList(window.__lastList);
+      api('/api/targets/' + id + '/' + act, { method: 'POST', body: {} }).then(function () {
+        delete state.busy[id];
+        toast(act === 'start' ? '已启动' : '已暂停');
+        return loadListCached();
+      }).catch(function (err) {
+        delete state.busy[id];
+        toast(msgOf(err), true);
+        loadListCached();
+      });
+    } else if (act === 'desktop') {
+      var dt = findTarget(id);
+      if (!dt) return;
+      var hidden = !dt.spec.no_display;
+      if (!confirm((hidden ? '隐藏' : '显示') + '桌面需要重新生成并安装应用，期间应用会短暂停止。继续？')) return;
+      state.busy[id] = hidden ? '隐藏桌面…' : '显示桌面…';
+      renderList(window.__lastList);
+      api('/api/targets/' + id + '/desktop', { method: 'POST', body: { hidden: hidden } }).then(function (r) {
+        if (r && r.operation_id) return waitOperation(r.operation_id);
+        return null;
+      }).then(function (op) {
+        delete state.busy[id];
+        if (op && op.status === 'failed') {
+          toast('操作失败：' + (op.error || '未知错误'), true);
+        } else {
+          toast(hidden ? '已隐藏桌面' : '已显示桌面');
+        }
+        return loadListCached();
+      }).catch(function (err) {
+        delete state.busy[id];
+        toast(msgOf(err), true);
+        loadListCached();
+      });
     } else if (act === 'apply') {
       if (!confirm('将重新生成安装包并安装。已安装的同名应用会先卸载，继续？')) return;
       applyTarget(id, '');
@@ -739,6 +789,76 @@
 
   function defaultIconURL() { return apiURL('/api/default-icon'); }
 
+  function iconDataURLBytes(url) {
+    var i = url.indexOf(',');
+    if (i < 0) return 0;
+    return Math.floor((url.length - i - 1) * 3 / 4);
+  }
+
+  // Draws the image at most maxSide px on its long edge. Used to shrink large
+  // uploads in the browser before they travel to the manager.
+  function drawIconDataURL(img, w, h, maxSide) {
+    var scale = maxSide / Math.max(w, h);
+    if (scale > 1) scale = 1;
+    var cw = Math.max(1, Math.round(w * scale));
+    var ch = Math.max(1, Math.round(h * scale));
+    var canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, cw, ch);
+    return canvas.toDataURL('image/png');
+  }
+
+  function readIconFile(file, done, fail) {
+    var reader = new FileReader();
+    reader.onload = function () { done(String(reader.result || '')); };
+    reader.onerror = function () { fail('读取图片失败，请重试'); };
+    reader.readAsDataURL(file);
+  }
+
+  // Large or high-resolution images are scaled down in the browser so the
+  // request stays under the manager's 2MiB limit; small ones are left alone
+  // and upscaled server-side.
+  function prepareIconFile(file, done, fail) {
+    if (file.size > 20 * 1024 * 1024) {
+      fail('图片不能超过 20MB');
+      return;
+    }
+    var objectURL = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var w = img.naturalWidth || img.width;
+      var h = img.naturalHeight || img.height;
+      URL.revokeObjectURL(objectURL);
+      if (file.size <= 2 * 1024 * 1024 && Math.max(w, h) <= 1024) {
+        readIconFile(file, done, fail);
+        return;
+      }
+      var sizes = [1024, 512, 256];
+      for (var i = 0; i < sizes.length; i++) {
+        var out = drawIconDataURL(img, w, h, sizes[i]);
+        if (out && iconDataURLBytes(out) <= 2 * 1024 * 1024) {
+          done(out);
+          return;
+        }
+      }
+      fail('图片压缩后仍然太大，请换一张');
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(objectURL);
+      if (file.size <= 2 * 1024 * 1024) {
+        readIconFile(file, done, fail);
+        return;
+      }
+      fail('这张图片无法在浏览器里读取，请换一张或改用 NAS 路径');
+    };
+    img.src = objectURL;
+  }
+
   function onIconPick() {
     var fileInput = $('iconFile');
     var errBox = $('iconError');
@@ -752,22 +872,136 @@
       fileInput.value = '';
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      errBox.textContent = '图片不能超过 2MB';
-      fileInput.value = '';
-      return;
-    }
-    var reader = new FileReader();
-    reader.onload = function () {
-      state.iconData = String(reader.result || '');
+    prepareIconFile(file, function (dataURL) {
+      state.iconData = dataURL;
       state.iconRemove = false;
       state.iconFetched = false;
       state.iconLibrary = false;
+      state.iconNasPath = '';
       setIconPreview(state.iconData);
       errBox.textContent = '';
-    };
-    reader.onerror = function () { errBox.textContent = '读取图片失败，请重试'; };
-    reader.readAsDataURL(file);
+    }, function (msg) {
+      errBox.textContent = msg;
+      fileInput.value = '';
+    });
+  }
+
+  // Reads an icon file that already lives on the NAS. The manager resolves
+  // the absolute path and returns a normalized 256px PNG data URL.
+  function onIconNas() {
+    openModal('从 NAS 读取图标',
+      '<div class="field" style="margin-bottom:12px"><label for="iconNasPath">图片路径</label><input id="iconNasPath" class="input mono" placeholder="/vol1/1000/icons/home-assistant.png" autocomplete="off" spellcheck="false"><div class="help">可以直接填绝对路径，也可以从下面的存储空间里选一张图片；单个文件最大 20MiB，任意尺寸会自动缩放到 256×256。</div></div>' +
+      '<div class="file-browser">' +
+      '<div class="fb-bar"><button id="fbUp" class="btn sm" type="button" disabled>上一级</button><span id="fbPath" class="mono faint">存储空间</span></div>' +
+      '<div id="fbList" class="fb-list"><div class="fb-empty">加载中…</div></div>' +
+      '</div>' +
+      '<div id="iconNasError" class="error"></div>',
+      [
+        { label: '取消' },
+        { label: '读取', cls: 'primary', onClick: function (close) { readIconFromNas(close); } }
+      ]);
+    var input = $('iconNasPath');
+    if (input) {
+      if (state.iconNasPath) input.value = state.iconNasPath;
+      setTimeout(function () { input.focus(); }, 30);
+    }
+    if ($('fbUp')) {
+      $('fbUp').addEventListener('click', function () {
+        var parent = this.getAttribute('data-parent') || '';
+        loadNasDir(parent);
+      });
+    }
+    if ($('fbList')) {
+      $('fbList').addEventListener('click', function (ev) {
+        var row = ev.target.closest('.fb-row');
+        if (!row) return;
+        if (row.getAttribute('data-fb-dir') === '1') {
+          loadNasDir(row.getAttribute('data-fb-path'));
+          return;
+        }
+        var rows = this.querySelectorAll('.fb-row.sel');
+        for (var i = 0; i < rows.length; i++) rows[i].classList.remove('sel');
+        row.classList.add('sel');
+        if ($('iconNasPath')) $('iconNasPath').value = row.getAttribute('data-fb-path');
+        if ($('iconNasError')) $('iconNasError').textContent = '';
+      });
+    }
+    loadNasDir('');
+  }
+
+  function fbIcon(dir) {
+    if (dir) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5h6l2 2h10v10H3z"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m6 16 4-4 3 3 2-2 3 3"/><circle cx="9" cy="9" r="1.3" fill="currentColor" stroke="none"/></svg>';
+  }
+
+  function fbSize(n) {
+    if (!n) return '';
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    return Math.max(1, Math.round(n / 1024)) + ' KB';
+  }
+
+  function loadNasDir(path) {
+    var list = $('fbList');
+    if (!list) return;
+    list.innerHTML = '<div class="fb-empty">加载中…</div>';
+    api('/api/nas-files?path=' + encodeURIComponent(path || '')).then(function (d) {
+      if (!$('fbList')) return;
+      var up = $('fbUp');
+      if (up) {
+        up.setAttribute('data-parent', d.parent || '');
+        up.disabled = !d.parent;
+      }
+      if ($('fbPath')) $('fbPath').textContent = d.roots ? '存储空间' : d.path;
+      var entries = d.entries || [];
+      if (!entries.length) {
+        list.innerHTML = '<div class="fb-empty">这里没有图片</div>';
+        return;
+      }
+      list.innerHTML = entries.map(function (e) {
+        var meta = e.dir ? '文件夹' : fbSize(e.size);
+        return '<button class="fb-row" type="button" data-fb-dir="' + (e.dir ? '1' : '0') + '" data-fb-path="' + esc(e.path) + '">' +
+          fbIcon(e.dir) +
+          '<span class="fb-name">' + esc(e.name) + '</span>' +
+          '<span class="fb-kind mono">' + esc(meta) + '</span>' +
+          '</button>';
+      }).join('');
+      var selected = $('iconNasPath') ? $('iconNasPath').value.trim() : '';
+      if (selected) {
+        var rows = list.querySelectorAll('.fb-row');
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].getAttribute('data-fb-path') === selected) rows[i].classList.add('sel');
+        }
+      }
+    }).catch(function (err) {
+      if ($('fbList')) $('fbList').innerHTML = '<div class="fb-empty err">' + esc(msgOf(err)) + '</div>';
+    });
+  }
+
+  function readIconFromNas(close) {
+    var input = $('iconNasPath');
+    var errBox = $('iconNasError');
+    var path = input ? input.value.trim() : '';
+    if (!path) {
+      if (errBox) errBox.textContent = '请填写 NAS 上的图片路径';
+      return;
+    }
+    if (errBox) errBox.textContent = '';
+    api('/api/icon-file', { method: 'POST', body: { path: path } }).then(function (res) {
+      if (!res || !res.icon_data) throw new Error('没有返回图标');
+      state.iconData = res.icon_data;
+      state.iconRemove = false;
+      state.iconFetched = false;
+      state.iconLibrary = false;
+      state.iconNasPath = path;
+      setIconPreview(state.iconData);
+      $('iconError').textContent = '';
+      close();
+      toast('已从 NAS 读取图标');
+    }).catch(function (err) {
+      if (errBox) errBox.textContent = msgOf(err);
+    });
   }
 
   // Fetches the target's own icon; the request is only made when the operator
@@ -798,6 +1032,7 @@
       state.iconRemove = false;
       state.iconFetched = true;
       state.iconLibrary = false;
+      state.iconNasPath = '';
       setIconPreview(state.iconData);
       box.textContent = '';
     }).catch(function (err) {
@@ -836,6 +1071,7 @@
       state.iconRemove = false;
       state.iconFetched = false;
       state.iconLibrary = true;
+      state.iconNasPath = '';
       setIconPreview(state.iconData);
       box.textContent = res.slug ? '图标库命中：' + res.slug : '';
     }).catch(function (err) {
@@ -850,6 +1086,7 @@
     state.iconData = '';
     state.iconFetched = false;
     state.iconLibrary = false;
+    state.iconNasPath = '';
     state.iconRemove = !!state.editId && state.editHasIcon;
     $('iconFile').value = '';
     $('iconError').textContent = '';
@@ -870,6 +1107,7 @@
     state.iconRemove = false;
     state.iconFetched = false;
     state.iconLibrary = false;
+    state.iconNasPath = '';
     $('iconFile').value = '';
     $('iconError').textContent = '';
     setIconPreview(defaultIconURL());
@@ -886,6 +1124,7 @@
     $('no_display').checked = false;
     $('skip_tls_verify').checked = false;
     $('allow_loopback').checked = false;
+    $('lan_direct').checked = true;
     $('dns_server').value = state.settings.dns_server || '';
     $('auth_on').checked = false;
     $('authFields').style.display = 'none';
@@ -895,6 +1134,8 @@
     $('testResult').innerHTML = '';
     $('targetNote').style.display = 'none';
     $('targetNote').textContent = '';
+    $('targetLocalNote').style.display = 'none';
+    $('targetLocalNote').textContent = '';
     $('applyBox').style.display = 'none';
     $('applyAlert').innerHTML = '';
     $('applyLinks').innerHTML = '';
@@ -944,6 +1185,7 @@
     $('no_display').checked = !!t.spec.no_display;
     $('skip_tls_verify').checked = !!t.spec.skip_tls_verify;
     $('allow_loopback').checked = !!t.spec.allow_loopback;
+    $('lan_direct').checked = !!t.spec.lan_direct;
     $('dns_server').value = t.spec.dns_server || '';
     if (t.spec.basic_auth) {
       $('auth_on').checked = true;
@@ -953,6 +1195,7 @@
     setMode(t.spec.mode || 'reverse');
     $('targetNote').style.display = '';
     $('targetNote').textContent = '编辑中：目标地址可以直接改；保存后会重新生成安装包并重装这个代理应用，appname 与入口端口保持不变。';
+    onTargetInput();
     showStep(1);
   }
 
@@ -986,6 +1229,7 @@
     if (!reverse) {
       $('auth_on').checked = false;
       $('authFields').style.display = 'none';
+      $('lan_direct').checked = false;
     }
   }
 
@@ -1045,18 +1289,109 @@
     return '';
   }
 
+  function targetHost(value) {
+    var raw = String(value || '').trim();
+    if (!raw) return '';
+    var withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) ? raw : 'http://' + raw;
+    try {
+      var u = new URL(withScheme);
+      return (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isLoopbackHost(host) {
+    return host === 'localhost' || /\.localhost$/.test(host) || host === '::1' || /^127\./.test(host);
+  }
+
+  function loopbackURLFor(value) {
+    var raw = String(value || '').trim();
+    if (!raw) return '';
+    var withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) ? raw : 'http://' + raw;
+    try {
+      var u = new URL(withScheme);
+      return u.protocol + '//127.0.0.1' + (u.port ? ':' + u.port : '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isLocalTargetHost(host) {
+    var ips = (state.network && state.network.local_ips) || [];
+    return ips.indexOf(host) >= 0;
+  }
+
+  function renderTargetLocalNote() {
+    var box = $('targetLocalNote');
+    if (!box) return;
+    var host = targetHost($('target_url').value);
+    if (!host || isLoopbackHost(host) || !isLocalTargetHost(host)) {
+      box.style.display = 'none';
+      box.textContent = '';
+      return;
+    }
+    box.style.display = '';
+    box.textContent = '这是 NAS 自己的 LAN 地址。反向代理会从 NAS 本机拨这个地址，可能超时；建议改用 127.0.0.1 并勾选“允许本机目标”。';
+  }
+
+  function onTargetInput() {
+    $('targetError').textContent = '';
+    var host = targetHost($('target_url').value);
+    if (isLoopbackHost(host)) $('allow_loopback').checked = true;
+    renderTargetLocalNote();
+  }
+
+  // Quick-fill preserves the scheme and port already in the field.
+  function applyQuickHost(host) {
+    var raw = $('target_url').value.trim();
+    var scheme = 'http:';
+    var port = '';
+    try {
+      var u = new URL(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) ? raw : 'http://' + (raw || ''));
+      scheme = u.protocol;
+      port = u.port;
+    } catch (e) {}
+    $('target_url').value = scheme + '//' + host + (port ? ':' + port : '');
+    onTargetInput();
+    $('target_url').focus();
+  }
+
   function testTarget() {
     var err = targetError();
     $('targetError').textContent = err;
     if (err) return;
     var box = $('testResult');
     box.innerHTML = '<div class="alert info"><span class="spin"></span> 正在测试…</div>';
-    api('/api/test-target', { method: 'POST', body: { target_url: $('target_url').value.trim(), mode: state.mode, dns_server: $('dns_server').value.trim() } }).then(function (r) {
+    api('/api/test-target', {
+      method: 'POST',
+      body: {
+        target_url: $('target_url').value.trim(),
+        mode: state.mode,
+        dns_server: $('dns_server').value.trim(),
+        allow_loopback: $('allow_loopback').checked
+      }
+    }).then(function (r) {
       if (r.reachable) {
-        box.innerHTML = '<div class="alert ok">TCP 可达，耗时 ' + r.elapsed_ms + ' ms。保存时仍会再做一次目标检查。</div>';
+        box.innerHTML = '<div class="alert ok">TCP 可达，耗时 ' + r.elapsed_ms + ' ms。保存时仍会再做一次目标检查。</div>' +
+          (r.local_target ? '<div class="detail">这是 NAS 的 LAN 地址；如果之后打不开，可以改用 127.0.0.1。</div>' : '');
       } else {
-        box.innerHTML = '<div class="alert err">不可达：' + esc(targetErrorText(r)) + '（' + r.elapsed_ms + ' ms）。这不阻止保存，但生成后可能打不开。' +
-          (r.detail ? '<div class="detail">' + esc(r.detail) + '</div>' : '') + '</div>';
+        var head = r.suggested_target
+          ? '这个本机 LAN 地址从 NAS 自己拨不通，但回环地址可达。'
+          : '不可达：' + targetErrorText(r);
+        box.innerHTML = '<div class="alert err">' + head + '（' + r.elapsed_ms + ' ms）。这不阻止保存，但生成后可能打不开。' +
+          (r.detail ? '<div class="detail">' + esc(r.detail) + '</div>' : '') +
+          (r.suggested_target ? '<div style="margin-top:8px"><button class="btn sm" id="useLoopbackBtn" type="button">改用 ' + esc(r.suggested_target) + '</button></div>' : '') +
+          '</div>';
+        var use = $('useLoopbackBtn');
+        if (use) {
+          use.addEventListener('click', function () {
+            $('target_url').value = r.suggested_target;
+            $('allow_loopback').checked = true;
+            renderTargetLocalNote();
+            testTarget();
+          });
+        }
       }
     }).catch(function (e) {
       box.innerHTML = '<div class="alert err">测试失败：' + esc(msgOf(e)) + '</div>';
@@ -1067,7 +1402,7 @@
     dns_timeout: 'DNS 解析超时（NAS 自己的域名解析没通，和端口无关）',
     dns_failure: 'DNS 解析失败',
     connect_failed: 'TCP 连接失败（端口不通或被防火墙拦）',
-    loopback: '目标被拦截（回环地址，需在高级里允许本机目标）',
+    loopback: '目标被拦截（回环地址，需勾选“允许本机目标”）',
     unspecified: '目标被拦截（未指定地址）',
     linklocal: '目标被拦截（链路本地地址）',
     multicast: '目标被拦截（多播地址）',
@@ -1131,6 +1466,7 @@
       install_volume: $('install_volume').value,
       skip_tls_verify: $('skip_tls_verify').checked,
       allow_loopback: $('allow_loopback').checked,
+      lan_direct: $('lan_direct') ? $('lan_direct').checked : false,
       dns_server: $('dns_server').value.trim()
     };
     if (state.mode === 'reverse' && $('auth_on').checked) {
@@ -1147,11 +1483,12 @@
     var rows = [
       ['目标', d.target_url],
       ['模式', d.mode === 'direct' ? '直连 302' : '反向代理'],
+      ['局域网直连', d.mode === 'direct' ? '不适用' : (d.lan_direct ? '开启' : '关闭')],
       ['显示名称', d.display_name],
       ['appname', d.appname],
       ['入口', fnConnectHost() ? (d.appname ? entryURL(d.appname, state.editPort) : '生成时按 appname 生成应用子域') : (state.editPort ? entryURL(d.appname, state.editPort) : '生成时自动分配端口')],
       ['安装卷', '卷 ' + d.install_volume],
-      ['图标', state.iconFetched ? '从目标站点抓取（待保存）' : (state.iconLibrary ? '从图标库获取（待保存）' : (state.iconData ? '自定义上传（待保存）' : (state.iconRemove ? '恢复默认' : (state.editHasIcon ? '当前为自定义' : '默认'))))],
+      ['图标', state.iconNasPath ? 'NAS 文件（待保存）' : (state.iconFetched ? '从目标站点抓取（待保存）' : (state.iconLibrary ? '从图标库获取（待保存）' : (state.iconData ? '自定义上传（待保存）' : (state.iconRemove ? '恢复默认' : (state.editHasIcon ? '当前为自定义' : '默认')))))],
       ['DNS 服务器', d.dns_server || '系统默认'],
       ['Basic Auth', d.basic_auth ? ('开启 · ' + d.basic_auth.username) : '关闭'],
       ['跳过证书校验', d.skip_tls_verify ? '是' : '否'],
@@ -1223,6 +1560,8 @@
       state.editPort = t.spec.port || 0;
       state.lastOpAppName = t.spec.appname;
       state.lastOpPort = t.spec.port || 0;
+      if (t.spec && t.spec.target_url) $('target_url').value = t.spec.target_url;
+      if (t.notice) toast(t.notice);
       return api('/api/targets/' + t.spec.id + '/apply', { method: 'POST', body: { kind: '' } });
     }).then(function (r) {
       $('applyBox').style.display = '';
@@ -1379,6 +1718,7 @@
     $('iconReset').addEventListener('click', onIconReset);
     $('iconFetch').addEventListener('click', onIconFetch);
     $('iconLibrary').addEventListener('click', onIconLibrary);
+    $('iconNas').addEventListener('click', onIconNas);
     $('nextBtn').addEventListener('click', next);
     // The rail lets you jump back to an earlier step (for example to change the
     // target of an existing app); forward navigation always re-validates.
@@ -1404,7 +1744,9 @@
       $('appnameMsg').className = 'help';
       $('appnameMsg').textContent = '3–32 位，字母或数字开头，可用 . _ -。';
     });
-    $('target_url').addEventListener('input', function () { $('targetError').textContent = ''; });
+    $('target_url').addEventListener('input', onTargetInput);
+    if ($('quickLocalhost')) $('quickLocalhost').addEventListener('click', function () { applyQuickHost('localhost'); });
+    if ($('quickLoopback')) $('quickLoopback').addEventListener('click', function () { applyQuickHost('127.0.0.1'); });
     document.querySelectorAll('.mode-card').forEach(function (b) {
       b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
     });

@@ -51,6 +51,7 @@ type ManagerOptions struct {
 	Icon64        []byte
 	Icon256       []byte
 	Version       string
+	Notes         string // one-line release notes for the manifest description
 	Platform      string // x86 or arm; empty means x86
 }
 
@@ -85,7 +86,7 @@ func BuildManager(w io.Writer, opts ManagerOptions) (Result, error) {
 		return zero, err
 	}
 	checksum := md5.Sum(appTGZ)
-	manifest := buildManagerManifest(platform, version, hex.EncodeToString(checksum[:]))
+	manifest := buildManagerManifest(platform, version, opts.Notes, hex.EncodeToString(checksum[:]))
 	var pkg bytes.Buffer
 	if err := writeOuter(&pkg, opts.Icon64, opts.Icon256, managerPrivilegeJSON, appTGZ, manifest, managerMainScript(), managerInstallCallbackScript()); err != nil {
 		return zero, err
@@ -315,6 +316,7 @@ type proxyConfig struct {
 	TLS       *tlsConfig      `json:"tls,omitempty"`
 	Guard     *guardConfig    `json:"guard,omitempty"`
 	BasicAuth *spec.BasicAuth `json:"basic_auth,omitempty"`
+	LanDirect bool            `json:"lan_direct,omitempty"`
 	Timeouts  timeoutsConfig  `json:"timeouts"`
 }
 
@@ -336,6 +338,7 @@ func buildProxyConfig(s spec.ProxySpec) ([]byte, error) {
 		cfg.TLS = &tlsConfig{SkipVerify: s.SkipTLSVerify}
 		cfg.Guard = &guardConfig{AllowLoopback: s.AllowLoopback}
 		cfg.BasicAuth = s.BasicAuth
+		cfg.LanDirect = s.LanDirect
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

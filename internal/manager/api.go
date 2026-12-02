@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,6 +43,9 @@ func (s *Service) Handler(ui http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/targets/{id}/icon", s.handleTargetIcon)
 	mux.HandleFunc("GET /api/default-icon", s.handleDefaultIcon)
 	mux.HandleFunc("POST /api/targets/{id}/apply", s.handleApply)
+	mux.HandleFunc("POST /api/targets/{id}/start", s.handleStart)
+	mux.HandleFunc("POST /api/targets/{id}/stop", s.handleStop)
+	mux.HandleFunc("POST /api/targets/{id}/desktop", s.handleDesktop)
 	mux.HandleFunc("POST /api/targets/{id}/delete", s.handleDelete)
 	mux.HandleFunc("POST /api/targets/{id}/rollback", s.handleRollback)
 	mux.HandleFunc("GET /api/targets/{id}/package", s.handlePackage)
@@ -57,6 +61,8 @@ func (s *Service) Handler(ui http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/targets/{id}/export", s.handleExportOne)
 	mux.HandleFunc("POST /api/favicon", s.handleFavicon)
 	mux.HandleFunc("POST /api/icon-library", s.handleIconLibrary)
+	mux.HandleFunc("POST /api/icon-file", s.handleIconFile)
+	mux.HandleFunc("GET /api/nas-files", s.handleNASFiles)
 	mux.HandleFunc("GET /api/appnames/check", s.handleAppNameCheck)
 	mux.HandleFunc("GET /api/volumes", s.handleVolumes)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
@@ -160,8 +166,8 @@ func hostOnly(h string) string {
 }
 
 func isLoopbackHost(h string) bool {
-	host := hostOnly(h)
-	if strings.EqualFold(host, "localhost") {
+	host := strings.TrimSuffix(strings.ToLower(hostOnly(h)), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)
@@ -277,6 +283,42 @@ func (s *Service) handleApply(w http.ResponseWriter, r *http.Request) {
 	op, err := s.Apply(r.PathValue("id"), body.Kind)
 	if err != nil {
 		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"operation_id": op})
+}
+
+func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
+	if err := s.StartTarget(r.PathValue("id")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Service) handleStop(w http.ResponseWriter, r *http.Request) {
+	if err := s.StopTarget(r.PathValue("id")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Service) handleDesktop(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Hidden bool `json:"hidden"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	op, err := s.SetDesktopHidden(r.PathValue("id"), body.Hidden)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	if op == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"operation_id": op})
@@ -497,9 +539,10 @@ func (s *Service) handleBatch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleTestTarget(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		TargetURL string `json:"target_url"`
-		Mode      string `json:"mode"`
-		DNSServer string `json:"dns_server"`
+		TargetURL     string `json:"target_url"`
+		Mode          string `json:"mode"`
+		DNSServer     string `json:"dns_server"`
+		AllowLoopback bool   `json:"allow_loopback"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -521,9 +564,11 @@ func (s *Service) handleTestTarget(w http.ResponseWriter, r *http.Request) {
 	if p := u.Port(); p != "" {
 		port, _ = strconv.Atoi(p)
 	}
-	res := map[string]any{"reachable": false, "status": 0, "elapsed_ms": 0, "error": "", "detail": ""}
+	res := map[string]any{"reachable": false, "status": 0, "elapsed_ms": 0, "error": "", "detail": "", "local_target": false, "loopback_ok": false, "suggested_target": ""}
+	localTarget := s.isLocalIP(u.Hostname())
+	res["local_target"] = localTarget
 	if body.Mode != "direct" {
-		g := guard.Guard{}
+		g := guard.Guard{AllowLoopback: body.AllowLoopback}
 		dnsServer := strings.TrimSpace(body.DNSServer)
 		if dnsServer == "" {
 			dnsServer = s.Settings().DNSServer
@@ -549,6 +594,16 @@ func (s *Service) handleTestTarget(w http.ResponseWriter, r *http.Request) {
 		res["error"] = "connect_failed"
 		res["detail"] = shortError(err)
 		s.logger.Printf("test-target %s: connect_failed (%s)", norm, res["detail"])
+		if body.Mode != "direct" && localTarget && u.Scheme == "http" {
+			addr, perr := netip.ParseAddr(strings.Trim(u.Hostname(), "[]"))
+			if perr == nil {
+				lb := loopbackFor(addr.Unmap())
+				if dialReachable(lb, port, loopbackDialTimeout) {
+					res["loopback_ok"] = true
+					res["suggested_target"] = originFor(u.Scheme, lb, port)
+				}
+			}
+		}
 	} else {
 		conn.Close()
 		res["reachable"] = true
@@ -679,6 +734,38 @@ func (s *Service) handleIconLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"icon_data": "data:image/png;base64," + base64.StdEncoding.EncodeToString(set.Icon256),
 		"slug":      slug,
+	})
+}
+
+// handleIconFile reads an icon from an absolute path on the NAS. It is the
+// form equivalent of the import file's "icon" field: the same absolute-path
+// and 2MiB limits, and the same normalization and scaling.
+func (s *Service) handleIconFile(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	path := strings.TrimSpace(body.Path)
+	if path == "" {
+		writeError(w, http.StatusBadRequest, "validation_failed", "请填写 NAS 上的图片路径")
+		return
+	}
+	set, present, err := iconFromInput(SpecInput{Icon: path})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_icon", err.Error())
+		return
+	}
+	if !present {
+		writeError(w, http.StatusBadRequest, "validation_failed", "请填写 NAS 上的图片路径")
+		return
+	}
+	s.logger.Printf("icon from NAS path %q", path)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"icon_data": "data:image/png;base64," + base64.StdEncoding.EncodeToString(set.Icon256),
+		"path":      path,
 	})
 }
 
@@ -828,10 +915,16 @@ func (s *Service) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	if ip != nil {
 		client = ip.String()
 	}
+	local := s.localIPs()
+	localIPs := make([]string, 0, len(local))
+	for _, addr := range local {
+		localIPs = append(localIPs, addr.String())
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"client_ip": client,
 		"lan":       lan,
 		"known":     ip != nil,
+		"local_ips": localIPs,
 	})
 }
 

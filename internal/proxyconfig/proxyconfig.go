@@ -38,7 +38,10 @@ type Config struct {
 	TLS       TLS             `json:"tls"`
 	Guard     Guard           `json:"guard"`
 	BasicAuth *spec.BasicAuth `json:"basic_auth,omitempty"`
-	Timeouts  Timeouts        `json:"timeouts"`
+	// LanDirect redirects LAN browsers to the original target host/port; only
+	// meaningful in reverse mode.
+	LanDirect bool     `json:"lan_direct,omitempty"`
+	Timeouts  Timeouts `json:"timeouts"`
 }
 
 var bcryptCost12 = regexp.MustCompile(`^\$2[aby]\$12\$[./A-Za-z0-9]{53}$`)
@@ -72,6 +75,9 @@ func (c *Config) Validate() error {
 	c.Mode = strings.ToLower(strings.TrimSpace(c.Mode))
 	if c.Mode != string(spec.ModeReverse) && c.Mode != string(spec.ModeDirect) {
 		return fmt.Errorf("mode must be reverse or direct")
+	}
+	if c.LanDirect && c.Mode == string(spec.ModeDirect) {
+		return fmt.Errorf("lan_direct is only available in reverse mode")
 	}
 	normalized, err := target.Normalize(c.Target)
 	if err != nil {

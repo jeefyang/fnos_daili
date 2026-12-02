@@ -10,6 +10,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"math"
 
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
@@ -18,10 +19,16 @@ import (
 const (
 	// MaxUploadBytes is the largest image the manager accepts from the browser.
 	MaxUploadBytes = 2 << 20
+	// MaxLocalBytes lets a NAS path carry a larger original; the manager
+	// decodes and scales it locally instead of rejecting it.
+	MaxLocalBytes = 20 << 20
 	// MaxPixels rejects decompression bombs before decoding the full image.
 	MaxPixels = 16 << 20
-	// MinSide is the smallest source image; smaller images would only be blur.
-	MinSide = 64
+	// MaxLocalPixels is the matching pixel ceiling for a local file.
+	MaxLocalPixels = 32 << 20
+	// MinSide is the smallest source image for uploads. Anything smaller is
+	// upscaled to the icon sizes rather than rejected.
+	MinSide = 1
 	// MinFaviconSide is the smallest site icon we accept from a fetch; site
 	// icons are often 32x32, so they are upscaled instead of rejected.
 	MinFaviconSide = 16
@@ -33,28 +40,37 @@ type Set struct {
 	Icon256 []byte
 }
 
-// Normalize center-crops the source to a square and produces 256px and 64px
-// PNGs. It accepts PNG, JPEG, GIF, BMP, WebP and ICO, converts everything to
-// PNG, keeps alpha, and never upscales beyond 256px.
+// Normalize fits the source into a 256x256 square and produces 256px and 64px
+// PNGs. Non-square images are scaled to fit their long edge and centered on a
+// transparent square, so the whole picture is kept. It accepts PNG, JPEG, GIF,
+// BMP, WebP and ICO, converts everything to PNG, keeps alpha, and scales both
+// up and down so any source size works.
 func Normalize(data []byte) (Set, error) {
-	return normalize(data, MinSide, true)
+	return normalize(data, MinSide, true, MaxUploadBytes, MaxPixels)
+}
+
+// NormalizeLocal is Normalize for an image read from a NAS path: it allows a
+// larger source file and pixel count because the operator picked a local file
+// rather than uploading bytes through the browser.
+func NormalizeLocal(data []byte) (Set, error) {
+	return normalize(data, MinSide, true, MaxLocalBytes, MaxLocalPixels)
 }
 
 // NormalizeFavicon is Normalize for a site icon fetched from a target: it also
 // accepts ICO and allows sources down to 16x16, upscaling them.
 func NormalizeFavicon(data []byte) (Set, error) {
-	return normalize(data, MinFaviconSide, true)
+	return normalize(data, MinFaviconSide, true, MaxUploadBytes, MaxPixels)
 }
 
-func normalize(data []byte, minSide int, allowICO bool) (Set, error) {
+func normalize(data []byte, minSide int, allowICO bool, maxBytes, maxPixels int) (Set, error) {
 	var zero Set
 	if len(data) == 0 {
 		return zero, fmt.Errorf("image is empty")
 	}
-	if len(data) > MaxUploadBytes {
-		return zero, fmt.Errorf("image is larger than %d bytes", MaxUploadBytes)
+	if len(data) > maxBytes {
+		return zero, fmt.Errorf("image is larger than %d bytes", maxBytes)
 	}
-	src, width, height, err := decodeImage(data, allowICO)
+	src, width, height, err := decodeImage(data, allowICO, maxPixels)
 	if err != nil {
 		return zero, err
 	}
@@ -67,23 +83,31 @@ func normalize(data []byte, minSide int, allowICO bool) (Set, error) {
 		return zero, fmt.Errorf("image must be at least %dx%d, got %dx%d", minSide, minSide, width, height)
 	}
 	b := src.Bounds()
-	side := b.Dx()
-	if b.Dy() < side {
-		side = b.Dy()
-	}
-	// Center-crop to a square so non-square uploads keep their middle.
-	crop := image.NewNRGBA(image.Rect(0, 0, side, side))
-	origin := image.Pt(b.Min.X+(b.Dx()-side)/2, b.Min.Y+(b.Dy()-side)/2)
-	stddraw.Draw(crop, crop.Bounds(), src, origin, stddraw.Src)
+	width, height = b.Dx(), b.Dy()
+	full := image.NewNRGBA(image.Rect(0, 0, width, height))
+	stddraw.Draw(full, full.Bounds(), src, b.Min, stddraw.Src)
 
-	// Both directions go through the same premultiplied Mitchell resampler:
-	// CatmullRom overshoots into bright squares, plain interpolation over
-	// transparent pixels drags their black RGB into the outline, and forcing
-	// alpha to 0/255 turns a soft arc into a staircase.
-	icon256 := resample(crop, 256, 256)
-	if icon256 == nil {
-		return zero, fmt.Errorf("resize image to 256x256")
+	// Fit the long edge to 256 and center the result on a transparent square,
+	// so a non-square image keeps the whole picture instead of losing its sides.
+	scale := 256.0 / float64(width)
+	if height > width {
+		scale = 256.0 / float64(height)
 	}
+	fw := int(math.Round(float64(width) * scale))
+	fh := int(math.Round(float64(height) * scale))
+	if fw < 1 {
+		fw = 1
+	}
+	if fh < 1 {
+		fh = 1
+	}
+	fit := resample(full, fw, fh)
+	if fit == nil {
+		return zero, fmt.Errorf("resize image to fit 256x256")
+	}
+	icon256 := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+	offset := image.Pt((256-fw)/2, (256-fh)/2)
+	stddraw.Draw(icon256, image.Rectangle{Min: offset, Max: offset.Add(image.Pt(fw, fh))}, fit, image.Point{}, stddraw.Src)
 	icon64 := resample(icon256, 64, 64)
 	if icon64 == nil {
 		return zero, fmt.Errorf("resize image to 64x64")
@@ -100,7 +124,7 @@ func normalize(data []byte, minSide int, allowICO bool) (Set, error) {
 	return Set{Icon64: out64, Icon256: out256}, nil
 }
 
-func decodeImage(data []byte, allowICO bool) (image.Image, int, int, error) {
+func decodeImage(data []byte, allowICO bool, maxPixels int) (image.Image, int, int, error) {
 	if allowICO && isICO(data) {
 		img, err := decodeICO(data)
 		if err != nil {
@@ -119,8 +143,8 @@ func decodeImage(data []byte, allowICO bool) (image.Image, int, int, error) {
 	if !supportedFormat(format) {
 		return nil, 0, 0, fmt.Errorf("unsupported image format %q; use PNG, JPEG, GIF, BMP, WebP, or ICO", format)
 	}
-	if int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
-		return nil, 0, 0, fmt.Errorf("image has too many pixels (max %d)", MaxPixels)
+	if int64(cfg.Width)*int64(cfg.Height) > int64(maxPixels) {
+		return nil, 0, 0, fmt.Errorf("image has too many pixels (max %d)", maxPixels)
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h11a3 3 0 0 1 0 6H9"/><path d="m7 4 3 3-3 3"/><path d="M20 17H9a3 3 0 0 1 0-6h6"/><path d="m17 14-3 3 3 3"/></svg>
+        <svg viewBox="0 0 32 32"><path fill="#f5efe2" d="M6.4 9.86h12.16V8.16L26.9 11.84 18.56 15.52v-1.7H6.4z"/><path fill="#d65624" d="M25.6 18.18H13.44v-1.7L5.1 20.16l8.34 3.68v-1.7H25.6z"/></svg>
       </div>
       <div>
         <h1>代理打包器</h1>
@@ -28,31 +28,27 @@
 
   <section id="listView">
     <div id="netBanner" class="net-banner" style="display:none"></div>
-    <div class="tabs" id="listTabs">
-      <button class="tab active" data-ltab="managed" type="button">已托管的代理应用 <span class="count" id="managedCount">0</span></button>
-      <button class="tab" data-ltab="unmanaged" type="button">系统里已有 <span class="count" id="unmanagedCount">0</span></button>
+    <div class="list-bar">
+      <div class="tabs" id="listTabs">
+        <button class="tab active" data-ltab="managed" type="button">已托管的代理应用 <span class="count" id="managedCount">0</span></button>
+        <button class="tab" data-ltab="unmanaged" type="button">系统里已有 <span class="count" id="unmanagedCount">0</span></button>
+      </div>
+      <div class="head-actions">
+        <button id="importBtn" class="btn sm" type="button">批量导入</button>
+        <a id="exportBtn" class="btn sm" href="#">导出全部</a>
+        <button id="refreshBtn" class="btn sm" type="button">刷新</button>
+      </div>
     </div>
 
     <div id="tabManaged">
-      <div class="panel">
-        <div class="panel-head">
-          <div>
-            <h2>已托管的代理应用</h2>
-            <p>每个应用一个独立安装包、一个入口；修改后需要重新生成并安装。</p>
-          </div>
-          <div class="head-actions">
-            <button id="importBtn" class="btn sm" type="button">批量导入</button>
-            <a id="exportBtn" class="btn sm" href="#">导出全部</a>
-            <button id="refreshBtn" class="btn sm" type="button">刷新</button>
-          </div>
-        </div>
+      <div class="panel sheet">
         <div id="selectionBar" class="selection-bar" style="display:none"></div>
         <div id="listBody"></div>
       </div>
     </div>
 
     <div id="tabUnmanaged" style="display:none">
-      <div class="panel">
+      <div class="panel sheet">
         <div class="panel-head">
           <div>
             <h2>系统里已有、但不在托管台的应用</h2>
@@ -90,6 +86,13 @@
               <button id="testBtn" class="btn" type="button">测试连通</button>
             </div>
             <div id="targetHelp" class="help">省略协议时按 http 处理；省略端口时按 80/443 处理。</div>
+            <div class="quick-hosts">
+              <span class="faint">快速填入</span>
+              <button id="quickLocalhost" class="btn sm" type="button">localhost</button>
+              <button id="quickLoopback" class="btn sm" type="button">127.0.0.1</button>
+            </div>
+            <label class="check" style="margin-top:12px"><input id="allow_loopback" type="checkbox"><span><span class="t">允许本机目标</span><span class="d">目标在本机时使用 127.0.0.1 / ::1；仅反代模式生效，仍拒绝管理端口。</span></span></label>
+            <div id="targetLocalNote" class="alert warn" style="display:none"></div>
             <div id="targetNote" class="alert info" style="display:none"></div>
             <div id="targetError" class="error"></div>
             <div id="testResult"></div>
@@ -126,10 +129,11 @@
               <div class="icon-actions">
                 <input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/x-icon,image/vnd.microsoft.icon,.ico,.webp,.bmp" hidden>
                 <button id="iconPick" class="btn sm" type="button">选择图片</button>
+                <button id="iconNas" class="btn sm" type="button">从 NAS 读取</button>
                 <button id="iconFetch" class="btn sm" type="button">从站点获取</button>
                 <button id="iconLibrary" class="btn sm" type="button">从图标库获取</button>
                 <button id="iconReset" class="btn sm ghost" type="button">恢复默认</button>
-                <div class="help">PNG/JPEG/WebP/BMP/GIF/ICO，统一转成 PNG；建议正方形 256×256 以上，最大 2MB。“从站点获取”会先读目标的 web app manifest 图标，再读页面图标声明，最后回退 /favicon.ico；站点图标太小时可试“从图标库获取”（按显示名称查 dashboard-icons）。保存时自动裁成 256 与 64 两档。</div>
+                <div class="help">PNG/JPEG/WebP/BMP/GIF/ICO，任意尺寸都会自动缩放到 256×256；非正方形会按长边缩放并居中留边，保证整张图都在。大图会先在浏览器里压缩，也可填 NAS 上的绝对路径直接读取。保存时裁成 256 与 64 两档。</div>
                 <div id="iconError" class="error"></div>
               </div>
             </div>
@@ -179,11 +183,9 @@
             </div>
           </div>
           <div class="field" id="reverseOnly1">
+            <label class="check" id="lanDirectRow" style="margin-bottom:16px"><input id="lan_direct" type="checkbox"><span><span class="t">局域网内直接打开原始地址</span><span class="d">局域网访问时 302 到目标的原始 IP / 端口；外网（FN Connect）仍走反向代理。直连由浏览器访问目标，跳过证书校验不生效。</span></span></label>
             <label>连接与访问控制</label>
-            <div class="grid-2">
-              <label class="check"><input id="skip_tls_verify" type="checkbox"><span><span class="t">跳过 HTTPS 证书校验</span><span class="d">只对自签目标有效。</span></span></label>
-              <label class="check"><input id="allow_loopback" type="checkbox"><span><span class="t">允许本机目标</span><span class="d">仅放行 127.0.0.1 / ::1，仍拒绝管理端口。</span></span></label>
-            </div>
+            <label class="check"><input id="skip_tls_verify" type="checkbox"><span><span class="t">跳过 HTTPS 证书校验</span><span class="d">只对自签目标有效。</span></span></label>
             <div class="field" style="margin-top:12px">
               <label for="dns_server">DNS 服务器</label>
               <input id="dns_server" class="input mono" placeholder="留空用系统 DNS，例如 223.5.5.5">
@@ -193,8 +195,8 @@
           <div class="field" id="reverseOnly2">
             <label class="check" style="margin-bottom:10px"><input id="auth_on" type="checkbox"><span><span class="t">启用 HTTP Basic Auth</span><span class="d">仅反代模式；口令只存 bcrypt 哈希。</span></span></label>
             <div id="authFields" class="grid-2" style="display:none">
-              <input id="auth_user" class="input" placeholder="用户名" autocomplete="off">
-              <input id="auth_pass" class="input" type="password" placeholder="口令（8–72 字节，留空表示不改）" autocomplete="new-password">
+              <input id="auth_user" class="input" placeholder="用户名" aria-label="Basic Auth 用户名" autocomplete="off">
+              <input id="auth_pass" class="input" type="password" placeholder="口令（8–72 字节，留空表示不改）" aria-label="Basic Auth 口令" autocomplete="new-password">
             </div>
           </div>
           <label class="check"><input id="no_display" type="checkbox"><span><span class="t">不在桌面显示</span><span class="d">仍可通过入口 URL 访问。</span></span></label>

@@ -9,14 +9,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/jeefyang/fnos_daili/internal/assets"
 	"github.com/jeefyang/fnos_daili/internal/fpk"
+	"github.com/jeefyang/fnos_daili/internal/version"
 )
 
+var releaseVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
 func main() {
-	version := flag.String("version", "1.0.0", "package version")
+	versionFlag := flag.String("version", version.Version, "package version")
+	notes := flag.String("notes", "", "extra release note for this build")
+	notesFile := flag.String("notes-file", "CHANGELOG.md", "markdown changelog with one '>' summary per version")
 	platform := flag.String("platform", "x86", "x86 (linux/amd64) or arm (linux/arm64)")
 	managerBin := flag.String("manager-bin", "", "use an already built manager binary")
 	proxyBin := flag.String("proxy-bin", "", "use an already built proxy binary")
@@ -27,7 +33,13 @@ func main() {
 		os.Exit(2)
 	}
 	if *out == "" {
-		*out = filepath.Join("dist", "daili.manager-"+*version+".fpk")
+		*out = filepath.Join("dist", "daili.manager-"+*versionFlag+".fpk")
+	}
+	descNotes := *notes
+	if b, err := os.ReadFile(*notesFile); err == nil {
+		if parsed := parseReleaseNotes(string(b)); len(parsed) > 0 {
+			descNotes = composeReleaseDescription(parsed, *notes)
+		}
 	}
 	manager, err := loadBin(*managerBin, "./cmd/manager", *platform)
 	if err != nil {
@@ -43,7 +55,8 @@ func main() {
 		ProxyBinary:   proxy,
 		Icon64:        assets.Icon64,
 		Icon256:       assets.Icon256,
-		Version:       *version,
+		Version:       *versionFlag,
+		Notes:         descNotes,
 		Platform:      *platform,
 	})
 	if err != nil {
@@ -68,6 +81,63 @@ func main() {
 	fmt.Printf("app.tgz:  md5 %s\n", checked.AppTGZChecksum)
 	fmt.Printf("manager:  %d bytes (static ELF64)\n", checked.ManagerSize)
 	fmt.Printf("proxy:    %d bytes (static ELF64)\n", checked.ProxySize)
+}
+
+type releaseNote struct {
+	Version string
+	Summary string
+}
+
+// parseReleaseNotes reads the '>' summary under each versioned heading in
+// CHANGELOG.md. Sections without a summary fall back to their first bullet.
+// The file is newest first, which is the order the manifest description uses.
+func parseReleaseNotes(md string) []releaseNote {
+	var out []releaseNote
+	version := ""
+	inSection := false
+	for _, raw := range strings.Split(md, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "## ") {
+			fields := strings.Fields(strings.TrimPrefix(line, "## "))
+			if len(fields) == 0 || !releaseVersionRE.MatchString(fields[0]) {
+				version = ""
+				inSection = false
+				continue
+			}
+			version = fields[0]
+			inSection = true
+			continue
+		}
+		if !inSection || version == "" {
+			continue
+		}
+		summary := ""
+		if strings.HasPrefix(line, ">") {
+			summary = strings.TrimSpace(strings.TrimPrefix(line, ">"))
+		} else if strings.HasPrefix(line, "- ") {
+			summary = strings.TrimSpace(strings.TrimPrefix(line, "- "))
+		}
+		if summary == "" {
+			continue
+		}
+		summary = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(summary, "`", ""), "**", ""))
+		if summary != "" {
+			out = append(out, releaseNote{Version: version, Summary: summary})
+			inSection = false
+		}
+	}
+	return out
+}
+
+func composeReleaseDescription(notes []releaseNote, extra string) string {
+	parts := make([]string, 0, len(notes)+1)
+	if extra = strings.Join(strings.Fields(extra), " "); extra != "" {
+		parts = append(parts, extra)
+	}
+	for _, n := range notes {
+		parts = append(parts, "v"+n.Version+" "+n.Summary)
+	}
+	return strings.Join(parts, "<br>")
 }
 
 func fail(err error) {

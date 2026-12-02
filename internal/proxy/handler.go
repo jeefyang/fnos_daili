@@ -133,6 +133,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.redirect(rw, r)
 		return
 	}
+	if h.cfg.LanDirect && h.lanDirect(rw, r) {
+		return
+	}
 	h.proxy.ServeHTTP(rw, r)
 }
 
@@ -148,6 +151,118 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Location", location)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusFound)
+}
+
+// lanDirect sends a LAN browser straight to the original target. A loopback
+// target is rewritten to the hostname the browser used to reach this app, so
+// http://localhost:3080 behind http://nas:20001 becomes http://nas:3080.
+func (h *Handler) lanDirect(w http.ResponseWriter, r *http.Request) bool {
+	if !h.shouldLanDirect(r) {
+		return false
+	}
+	target := *h.target
+	host := requestHostname(r.Host)
+	if isLoopbackAddress(target.Hostname()) {
+		target.Host = urlHost(host, target.Port())
+	}
+	if strings.EqualFold(target.Host, r.Host) {
+		return false
+	}
+	clean := path.Clean("/" + r.URL.Path)
+	if strings.HasPrefix(clean, "//") {
+		clean = "/"
+	}
+	target.Path = clean
+	target.RawPath = ""
+	target.RawQuery = r.URL.RawQuery
+	target.Fragment = ""
+	location := target.String()
+	w.Header().Set("Location", location)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusFound)
+	h.logger.Printf("%s lan-direct %s -> %s", requestID(r), r.Host, location)
+	return true
+}
+
+func (h *Handler) shouldLanDirect(r *http.Request) bool {
+	if !h.cfg.LanDirect || h.cfg.Direct() {
+		return false
+	}
+	if !isNavigation(r) {
+		return false
+	}
+	host := requestHostname(r.Host)
+	if host == "" {
+		return false
+	}
+	if isLocalHostname(host) {
+		return true
+	}
+	if ip := remoteIP(r.RemoteAddr); ip != nil && ip.IsPrivate() && !ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+func isNavigation(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	if mode := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Mode"))); mode != "" {
+		return mode == "navigate"
+	}
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+}
+
+func isLocalHostname(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+	}
+	if strings.HasSuffix(host, ".local") {
+		return true
+	}
+	return !strings.Contains(host, ".")
+}
+
+func isLoopbackAddress(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func requestHostname(hostport string) string {
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(hostport, "[]")
+}
+
+func remoteIP(remoteAddr string) net.IP {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return nil
+	}
+	return net.ParseIP(host)
+}
+
+func urlHost(host, port string) string {
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		return host + ":" + port
+	}
+	return host
 }
 
 func (h *Handler) newReverseProxy() *httputil.ReverseProxy {

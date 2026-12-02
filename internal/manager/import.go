@@ -187,6 +187,7 @@ func (s *Service) PlanImport(ctx context.Context, doc importDocument, defaultDNS
 			plan.Skip++
 			continue
 		}
+		s.normalizeTargetInput(&item)
 		sp, err := s.specFromInput(item, nil, defaultDNS)
 		if err != nil {
 			row.Action = ImportSkip
