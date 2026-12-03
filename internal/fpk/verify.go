@@ -201,6 +201,15 @@ func Verify(data []byte) (VerifyResult, error) {
 	if _, err := target.Normalize(targetURL); err != nil {
 		return zero, fmt.Errorf("app config.json target: %w", err)
 	}
+	rawPath, _ := cfg["path"].(string)
+	entryPath, err := spec.NormalizeEntryPath(rawPath)
+	if err != nil {
+		return zero, fmt.Errorf("app config.json path: %w", err)
+	}
+	wantURL := "/"
+	if entryPath != "" {
+		wantURL = entryPath + "/"
+	}
 
 	var ui map[string]any
 	if err := json.Unmarshal(app["ui/config"].data, &ui); err != nil {
@@ -224,8 +233,8 @@ func Verify(data []byte) (VerifyResult, error) {
 	if s, _ := entry["port"].(string); s != fmt.Sprint(port) {
 		return zero, fmt.Errorf("app ui/config port = %q, want %d", s, port)
 	}
-	if entry["url"] != "/" {
-		return zero, fmt.Errorf("app ui/config url = %v, want \"/\"", entry["url"])
+	if entry["url"] != wantURL {
+		return zero, fmt.Errorf("app ui/config url = %v, want %q", entry["url"], wantURL)
 	}
 	if s, _ := entry["icon"].(string); s != "images/icon_{0}.png" {
 		return zero, fmt.Errorf("app ui/config icon = %q", s)
