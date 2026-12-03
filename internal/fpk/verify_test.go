@@ -55,15 +55,17 @@ func TestVerifyAcceptsBuiltPackage(t *testing.T) {
 }
 
 func TestVerifyAcceptsEntryPath(t *testing.T) {
-	opts := testOptions(t)
-	opts.Assets.ProxyBinary = elf64(62, false)
-	opts.Spec.Path = "/admin"
-	var buf bytes.Buffer
-	if _, err := BuildProxy(&buf, opts); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Verify(buf.Bytes()); err != nil {
-		t.Fatalf("Verify() error: %v", err)
+	for _, entryPath := range []string{"/admin", "/admin?x=1", "/?pathid=abc&secondcode=def"} {
+		opts := testOptions(t)
+		opts.Assets.ProxyBinary = elf64(62, false)
+		opts.Spec.Path = entryPath
+		var buf bytes.Buffer
+		if _, err := BuildProxy(&buf, opts); err != nil {
+			t.Fatalf("path %q: %v", entryPath, err)
+		}
+		if _, err := Verify(buf.Bytes()); err != nil {
+			t.Fatalf("path %q: Verify() error: %v", entryPath, err)
+		}
 	}
 }
 

@@ -276,6 +276,49 @@ func TestEntryPathRedirectsRootAndForwardsPath(t *testing.T) {
 	}
 }
 
+func TestEntryQueryRedirectsRoot(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer target.Close()
+
+	c := reverseConfig(t, target.URL, true)
+	c.Path = "/?pathid=abc&secondcode=def"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(c, Options{Root: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(h)
+	defer s.Close()
+
+	resp := get(t, s, "/", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/?pathid=abc&secondcode=def" {
+		t.Fatalf("root: status = %d Location = %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp = get(t, s, "/?pathid=abc&secondcode=def", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("entry query status = %d", resp.StatusCode)
+	}
+
+	c.Path = "/admin?x=1"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	h, err = New(c, Options{Root: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2 := httptest.NewServer(h)
+	defer s2.Close()
+	resp = get(t, s2, "/?y=2", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/admin/?x=1" {
+		t.Fatalf("path+query root: status = %d Location = %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
 func TestReverseStartupRejectsLoopback(t *testing.T) {
 	c := reverseConfig(t, "http://127.0.0.1:9", false)
 	if _, err := New(c, Options{}); err == nil {

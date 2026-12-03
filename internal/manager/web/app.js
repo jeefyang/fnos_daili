@@ -209,7 +209,10 @@
   }
 
   function entryURL(appname, port, path) {
-    var suffix = path ? path + '/' : '/';
+    var p = path || '', query = '';
+    var q = p.indexOf('?');
+    if (q >= 0) { query = p.slice(q); p = p.slice(0, q); }
+    var suffix = (p ? p + '/' : '/') + query;
     var fnHost = fnConnectHost();
     if (fnHost) return appname ? 'https://' + fnEntryHost(appname) + '.' + fnHost + suffix : '';
     if (!port) return '';
@@ -1552,11 +1555,21 @@
 
   function pathError() {
     var p = $('path').value.trim();
-    if (!p || p === '/') return '';
-    if (p.charAt(0) !== '/') return '路径必须以 / 开头';
-    if (p.length > 128) return '路径最多 128 字节';
-    if (p.indexOf('//') >= 0 || p.indexOf('/./') >= 0 || p.indexOf('/../') >= 0) return '路径不能包含 //、/./ 或 /../';
-    if (/[?#\s]/.test(p)) return '路径不能带 ?、# 或空格';
+    if (!p) return '';
+    var parts = p.split('?');
+    if (parts.length > 2) return '路径最多带一个 ? 查询';
+    var pp = parts[0], query = parts.length > 1 ? parts[1] : '';
+    if (!pp) return '路径必须以 / 开头';
+    if (pp !== '/') {
+      if (pp.charAt(0) !== '/') return '路径必须以 / 开头';
+      if (pp.length > 128) return '路径最多 128 字节';
+      if (pp.indexOf('//') >= 0 || pp.indexOf('/./') >= 0 || pp.indexOf('/../') >= 0) return '路径不能包含 //、/./ 或 /../';
+      if (/[#\s]/.test(pp)) return '路径不能带 # 或空格';
+      if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/-]*$/.test(pp)) return '路径只能包含 URL 路径字符';
+    }
+    if (query.length > 256) return '查询参数最多 256 字节';
+    if (/[#\s]/.test(query)) return '查询参数不能带 # 或空格';
+    if (query && !/^[A-Za-z0-9._~!$&'()*+,;=:@\/?%-]+$/.test(query)) return '查询参数只能包含 URL query 字符';
     return '';
   }
 

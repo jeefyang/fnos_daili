@@ -24,6 +24,7 @@ import (
 	"github.com/jeefyang/fnos_daili/internal/dnsx"
 	"github.com/jeefyang/fnos_daili/internal/guard"
 	"github.com/jeefyang/fnos_daili/internal/proxyconfig"
+	"github.com/jeefyang/fnos_daili/internal/spec"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -46,14 +47,15 @@ type Options struct {
 }
 
 type Handler struct {
-	cfg       *proxyconfig.Config
-	target    *url.URL
-	prefix    string
-	entryPath string
-	guard     *guard.Guard
-	resolver  guard.Resolver
-	proxy     *httputil.ReverseProxy
-	logger    *log.Logger
+	cfg        *proxyconfig.Config
+	target     *url.URL
+	prefix     string
+	entryPath  string
+	entryQuery string
+	guard      *guard.Guard
+	resolver   guard.Resolver
+	proxy      *httputil.ReverseProxy
+	logger     *log.Logger
 }
 
 func New(cfg *proxyconfig.Config, opts Options) (*Handler, error) {
@@ -75,12 +77,14 @@ func New(cfg *proxyconfig.Config, opts Options) (*Handler, error) {
 	if opts.Root {
 		prefix = ""
 	}
+	entryPath, entryQuery := spec.SplitEntryPath(cfg.Path)
 	h := &Handler{
-		cfg:       cfg,
-		target:    target,
-		prefix:    prefix,
-		entryPath: cfg.Path,
-		logger:    logger,
+		cfg:        cfg,
+		target:     target,
+		prefix:     prefix,
+		entryPath:  entryPath,
+		entryQuery: entryQuery,
+		logger:     logger,
 	}
 	if cfg.Direct() {
 		return h, nil
@@ -131,13 +135,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("Authorization")
 		r.Header.Del("Proxy-Authorization")
 	}
-	if h.entryPath != "" && r.URL.Path == "/" && isNavigation(r) {
+	if location := h.entryRedirect(r); location != "" {
 		// The desktop entry and FN Connect open the entry path; a browser that
 		// lands on the origin root should follow it instead of the target root.
-		location := h.entryPath + "/"
-		if r.URL.RawQuery != "" {
-			location += "?" + r.URL.RawQuery
-		}
 		w.Header().Set("Location", location)
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusFound)
@@ -151,6 +151,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.proxy.ServeHTTP(rw, r)
+}
+
+// entryRedirect returns where a browser landing on the origin root should go,
+// or "" to serve the request as is. It applies the entry path and its query so
+// the desktop entry, FN Connect and a bare visit all end up in the same place.
+func (h *Handler) entryRedirect(r *http.Request) string {
+	if r.URL.Path != "/" || !isNavigation(r) {
+		return ""
+	}
+	switch {
+	case h.entryPath != "":
+		location := h.entryPath + "/"
+		if h.entryQuery != "" {
+			location += "?" + h.entryQuery
+		} else if r.URL.RawQuery != "" {
+			location += "?" + r.URL.RawQuery
+		}
+		return location
+	case h.entryQuery != "" && r.URL.RawQuery != h.entryQuery:
+		return "/?" + h.entryQuery
+	}
+	return ""
 }
 
 func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {

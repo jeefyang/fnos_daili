@@ -272,10 +272,7 @@ type uiConfig struct {
 
 func buildUIConfig(s spec.ProxySpec) ([]byte, error) {
 	entryName := s.AppName + ".main"
-	entryURL := "/"
-	if s.Path != "" {
-		entryURL = s.Path + "/"
-	}
+	entryURL := spec.EntryURL(s.Path)
 	cfg := uiConfig{URL: map[string]uiEntry{
 		entryName: {
 			Title:     s.EntryTitle,

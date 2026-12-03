@@ -173,8 +173,8 @@
             </div>
             <div class="field">
               <label for="path">入口路径</label>
-              <input id="path" class="input mono" placeholder="留空为根路径，例如 /admin" autocomplete="off" spellcheck="false">
-              <div class="help">桌面入口与 FN Connect 都会打开这条路径；代理把请求路径原样转给目标，目标需要能在这个路径下响应。</div>
+              <input id="path" class="input mono" placeholder="留空为根路径，例如 /admin 或 /?id=abc" autocomplete="off" spellcheck="false">
+              <div class="help">桌面入口与 FN Connect 都会打开这条路径；可以带 <code>?a=b</code> 查询参数。代理把路径与查询原样转给目标，目标需要能在这个路径下响应。</div>
               <div id="pathError" class="error"></div>
             </div>
           </div>

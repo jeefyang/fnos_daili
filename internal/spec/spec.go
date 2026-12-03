@@ -41,9 +41,10 @@ type ProxySpec struct {
 	TargetURL   string `json:"target_url"`
 	Mode        string `json:"mode"`
 	EntryTitle  string `json:"entry_title"`
-	// Path is the entry path, e.g. "/admin". The desktop entry and the FN
-	// Connect subdomain open it, and the proxy forwards that path to the target
-	// unchanged, matching watchcow's path merge.
+	// Path is the entry path with an optional query, e.g. "/admin" or
+	// "/?pathid=abc". The desktop entry and the FN Connect subdomain open it,
+	// and the proxy forwards that path and query to the target unchanged,
+	// matching watchcow's path merge.
 	Path          string   `json:"path"`
 	UIType        string   `json:"ui_type"`
 	Port          int      `json:"port"`
@@ -76,34 +77,70 @@ var (
 	versionRE    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$`)
 	volumeRE     = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	entryPathRE  = regexp.MustCompile(`^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`)
+	entryQueryRE = regexp.MustCompile(`^[A-Za-z0-9._~!$&'()*+,;=:@/?%-]+$`)
 	bcryptCost12 = regexp.MustCompile(`^\$2[aby]\$12\$[./A-Za-z0-9]{53}$`)
 )
 
 // NormalizeEntryPath canonicalizes the entry path: empty and "/" mean the
-// origin root, a trailing slash is dropped, and dot segments are rejected.
+// origin root, a trailing slash is dropped, and dot segments are rejected. An
+// optional "?query" is kept as given, so entries can carry parameters such as
+// "/?pathid=abc".
 func NormalizeEntryPath(raw string) (string, error) {
 	p := strings.TrimSpace(raw)
-	if p == "" || p == "/" {
-		return "", nil
-	}
-	if !strings.HasPrefix(p, "/") {
-		return "", fmt.Errorf("路径必须以 / 开头")
-	}
-	if len(p) > 128 {
-		return "", fmt.Errorf("路径最多 128 字节")
-	}
-	if strings.Contains(p, "//") || strings.Contains(p, "/./") || strings.Contains(p, "/../") ||
-		p == "/." || p == "/.." {
-		return "", fmt.Errorf("路径不能包含 //、/./ 或 /../")
-	}
-	p = strings.TrimRight(p, "/")
 	if p == "" {
 		return "", nil
 	}
-	if !entryPathRE.MatchString(p) {
-		return "", fmt.Errorf("路径只能包含 URL 路径字符，不能带 ? 或 #")
+	pathPart, query, hasQuery := strings.Cut(p, "?")
+	if pathPart == "" && hasQuery {
+		// Canonical form of a root entry with a query, e.g. "?id=abc".
+		pathPart = "/"
 	}
-	return p, nil
+	if !strings.HasPrefix(pathPart, "/") {
+		return "", fmt.Errorf("路径必须以 / 开头")
+	}
+	if len(pathPart) > 128 {
+		return "", fmt.Errorf("路径最多 128 字节")
+	}
+	if strings.Contains(pathPart, "//") || strings.Contains(pathPart, "/./") || strings.Contains(pathPart, "/../") ||
+		pathPart == "/." || pathPart == "/.." {
+		return "", fmt.Errorf("路径不能包含 //、/./ 或 /../")
+	}
+	pathPart = strings.TrimRight(pathPart, "/")
+	if pathPart != "" && !entryPathRE.MatchString(pathPart) {
+		return "", fmt.Errorf("路径只能包含 URL 路径字符，不能带 # 或空格")
+	}
+	if hasQuery {
+		if len(query) > 256 {
+			return "", fmt.Errorf("查询参数最多 256 字节")
+		}
+		if query != "" && !entryQueryRE.MatchString(query) {
+			return "", fmt.Errorf("查询参数只能包含 URL query 字符，不能带 # 或空格")
+		}
+	}
+	if query == "" {
+		return pathPart, nil
+	}
+	return pathPart + "?" + query, nil
+}
+
+// SplitEntryPath splits a normalized entry path into its path ("" or "/x") and
+// query (without "?").
+func SplitEntryPath(p string) (string, string) {
+	pathPart, query, _ := strings.Cut(p, "?")
+	return pathPart, query
+}
+
+// EntryURL renders the url a desktop entry opens for a normalized entry path.
+func EntryURL(p string) string {
+	pathPart, query := SplitEntryPath(p)
+	u := "/"
+	if pathPart != "" {
+		u = pathPart + "/"
+	}
+	if query != "" {
+		u += "?" + query
+	}
+	return u
 }
 
 // NormalizeProxySpec validates fields and fills defaults. It does not persist anything.

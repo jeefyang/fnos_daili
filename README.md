@@ -45,7 +45,7 @@ go run ./cmd/build-fpk \
 | `--target` | 目标 origin，如 `http://192.168.1.10:8123`；只接受 scheme://host[:port] |
 | `--port` | 入口 TCP 端口，20000–29999；托管台会自动分配，手动构建时必填 |
 | `--mode` | `reverse`（默认）或 `direct` |
-| `--path` | 入口路径，如 `/admin`；桌面入口与 FN Connect 打开该路径，代理原样转发 |
+| `--path` | 入口路径，如 `/admin`，可带 `?a=b` 查询；桌面入口与 FN Connect 打开该路径，代理原样转发 |
 | `--platform` | `x86`（linux/amd64）或 `arm`（linux/arm64） |
 | `--all-users` | 入口对所有用户可见（默认仅管理员） |
 | `--basic-auth-user` / `--basic-auth-hash` | 可选 Basic Auth，哈希需 bcrypt cost 12 |
@@ -61,7 +61,7 @@ go run ./cmd/build-fpk \
 
 ```bash
 make manager
-# 产物：dist/daili.manager-1.6.1.fpk
+# 产物：dist/daili.manager-1.6.2.fpk
 ```
 
 等价地，也可以手动交叉编译 `./cmd/manager` 与 `./cmd/proxy`，再运行：
@@ -70,7 +70,7 @@ make manager
 go run ./cmd/build-manager \
   --manager-bin dist/manager-linux-amd64 \
   --proxy-bin dist/proxy-linux-amd64 \
-  --out dist/daili.manager-1.6.1.fpk
+  --out dist/daili.manager-1.6.2.fpk
 ```
 
 托管台的 `config/privilege` 是 `run-as root`，因为它要调用 `appcenter-cli`；代理应用仍是 `run-as package`。
@@ -80,7 +80,7 @@ go run ./cmd/build-manager \
 先装托管台，再从它的界面建代理；也可以手工装任意代理包。把 fpk 传到 NAS，以 root 执行：
 
 ```bash
-sudo appcenter-cli install-fpk -v 1 /path/to/daili.manager-1.6.1.fpk
+sudo appcenter-cli install-fpk -v 1 /path/to/daili.manager-1.6.2.fpk
 sudo appcenter-cli list
 ```
 
@@ -93,7 +93,7 @@ sudo appcenter-cli list
 
 1. 填目标 origin（如 `http://192.168.123.200:8021`），可点“测试连通”先探一次 TCP；目标就在 NAS 本机时，工具会识别本机 LAN IP、提示可能超时，并在回环可达时于保存/导入阶段自动改用 `127.0.0.1` / `[::1]`；`localhost` 保留原样，按回环处理；第 1 步有 `localhost` / `127.0.0.1` 快捷填入；回环目标需要勾选“允许本机目标”；
 2. 填显示名称，appname 会按设置里的全局前后缀自动建议，可改；可上传应用图标（PNG/JPEG/WebP/BMP/GIF/ICO，任意尺寸按长边缩放到 256×256，非正方形居中留边，保证整张图都在；大图会先在浏览器里压缩），“其他来源”里还能从 NAS 读取、按网络地址下载、抓取目标 favicon 或从图标库查找；
-3. 选模式（反向代理 / 直连 302）与可见性，可填入口路径（如 `/admin`，桌面入口和 FN Connect 都从这里打开，代理按原路径转发）；反代模式可勾选“局域网内直接打开原始地址”，局域网访问时 302 到目标原始 IP/端口，外网（FN Connect）仍走反向代理；端口由托管台从 20000–29999 分配；
+3. 选模式（反向代理 / 直连 302）与可见性，可填入口路径（如 `/admin`，也可带查询参数如 `/?pathid=abc`；桌面入口和 FN Connect 都从这里打开，代理按原路径与查询转发）；反代模式可勾选“局域网内直接打开原始地址”，局域网访问时 302 到目标原始 IP/端口，外网（FN Connect）仍走反向代理；端口由托管台从 20000–29999 分配；
 4. 点“生成并安装”，托管台会打包、调用 `appcenter-cli install-fpk` 并等它 `running`，成功后自动回列表。
 
 列表里的入口可直接点开：

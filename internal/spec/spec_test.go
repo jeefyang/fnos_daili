@@ -70,11 +70,16 @@ func TestNormalizeProxySpecLanDirect(t *testing.T) {
 
 func TestNormalizeProxySpecEntryPath(t *testing.T) {
 	cases := map[string]string{
-		"":         "",
-		"/":        "",
-		"/admin":   "/admin",
-		"/admin/":  "/admin",
-		"/a/b-c_1": "/a/b-c_1",
+		"":                "",
+		"/":               "",
+		"/admin":          "/admin",
+		"/admin/":         "/admin",
+		"/a/b-c_1":        "/a/b-c_1",
+		"/?pathid=abc":    "?pathid=abc",
+		"/?a=1&b=two":     "?a=1&b=two",
+		"/admin?x=1":      "/admin?x=1",
+		"/admin/?x=1":     "/admin?x=1",
+		"/?next=%2Fadmin": "?next=%2Fadmin",
 	}
 	for in, want := range cases {
 		s := validSpec()
@@ -87,7 +92,7 @@ func TestNormalizeProxySpecEntryPath(t *testing.T) {
 			t.Fatalf("path %q normalized to %q, want %q", in, got.Path, want)
 		}
 	}
-	for _, bad := range []string{"admin", "/a//b", "/a/../b", "/a?b", "/a#b", "/" + strings.Repeat("a", 128)} {
+	for _, bad := range []string{"admin", "/a//b", "/a/../b", "/a#b", "/?a b", "/?a#b", "/" + strings.Repeat("a", 128), "/?q=" + strings.Repeat("a", 256)} {
 		s := validSpec()
 		s.Path = bad
 		if _, err := NormalizeProxySpec(s); err == nil || !strings.Contains(err.Error(), "path") {

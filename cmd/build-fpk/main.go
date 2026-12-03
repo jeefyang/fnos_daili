@@ -36,7 +36,7 @@ func main() {
 		mode          = flag.String("mode", "reverse", "reverse or direct")
 		version       = flag.String("version", "1.0.0", "package version")
 		entryTitle    = flag.String("entry-title", "", "desktop entry title (defaults to display-name)")
-		entryPath     = flag.String("path", "", "entry URL path, e.g. /admin")
+		entryPath     = flag.String("path", "", "entry URL path with optional query, e.g. /admin or /?id=abc")
 		uiType        = flag.String("ui-type", "url", "url or iframe")
 		allUsers      = flag.Bool("all-users", false, "show the entry to all users")
 		noDisplay     = flag.Bool("no-display", false, "hide the desktop entry")

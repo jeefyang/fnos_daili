@@ -206,10 +206,7 @@ func Verify(data []byte) (VerifyResult, error) {
 	if err != nil {
 		return zero, fmt.Errorf("app config.json path: %w", err)
 	}
-	wantURL := "/"
-	if entryPath != "" {
-		wantURL = entryPath + "/"
-	}
+	wantURL := spec.EntryURL(entryPath)
 
 	var ui map[string]any
 	if err := json.Unmarshal(app["ui/config"].data, &ui); err != nil {
