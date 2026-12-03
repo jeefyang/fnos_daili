@@ -23,6 +23,7 @@ import (
 	"github.com/jeefyang/fnos_daili/internal/dnsx"
 	"github.com/jeefyang/fnos_daili/internal/favicon"
 	"github.com/jeefyang/fnos_daili/internal/guard"
+	"github.com/jeefyang/fnos_daili/internal/icon"
 	"github.com/jeefyang/fnos_daili/internal/iconlib"
 	"github.com/jeefyang/fnos_daili/internal/spec"
 	"github.com/jeefyang/fnos_daili/internal/state"
@@ -62,6 +63,7 @@ func (s *Service) Handler(ui http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/favicon", s.handleFavicon)
 	mux.HandleFunc("POST /api/icon-library", s.handleIconLibrary)
 	mux.HandleFunc("POST /api/icon-file", s.handleIconFile)
+	mux.HandleFunc("POST /api/icon-url", s.handleIconURL)
 	mux.HandleFunc("GET /api/nas-files", s.handleNASFiles)
 	mux.HandleFunc("GET /api/appnames/check", s.handleAppNameCheck)
 	mux.HandleFunc("GET /api/volumes", s.handleVolumes)
@@ -766,6 +768,85 @@ func (s *Service) handleIconFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"icon_data": "data:image/png;base64," + base64.StdEncoding.EncodeToString(set.Icon256),
 		"path":      path,
+	})
+}
+
+// handleIconURL downloads an icon from an http(s) address. Like the favicon
+// fetch it runs only on an explicit click, through the same address guard, and
+// re-uses the local-image limits so any size is scaled to 256x256.
+func (s *Service) handleIconURL(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		URL           string `json:"url"`
+		DNSServer     string `json:"dns_server"`
+		SkipTLSVerify bool   `json:"skip_tls_verify"`
+		AllowLoopback bool   `json:"allow_loopback"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	raw := strings.TrimSpace(body.URL)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		writeError(w, http.StatusBadRequest, "validation_failed", "请填写 http/https 图片地址")
+		return
+	}
+	if u.User != nil {
+		writeError(w, http.StatusBadRequest, "validation_failed", "图片地址不要带用户名或口令")
+		return
+	}
+	dnsServer := strings.TrimSpace(body.DNSServer)
+	if dnsServer == "" {
+		dnsServer = s.Settings().DNSServer
+	}
+	if dnsServer != "" {
+		if err := dnsx.Validate(dnsServer); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_failed", err.Error())
+			return
+		}
+	}
+	g := &guard.Guard{AllowLoopback: body.AllowLoopback}
+	if dnsServer != "" {
+		g.Resolver = dnsx.New(dnsServer)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_failed", "图片地址不合法")
+		return
+	}
+	req.Header.Set("Accept", "image/*,*/*;q=0.8")
+	req.Header.Set("User-Agent", "daili-manager")
+	resp, err := outboundClient(g, body.SkipTLSVerify).Do(req)
+	if err != nil {
+		s.logger.Printf("icon url %s: %s", raw, shortError(err))
+		writeError(w, http.StatusBadGateway, "icon_url_failed", "下载图片失败："+shortError(err))
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, "icon_url_failed", fmt.Sprintf("图片地址返回 HTTP %d", resp.StatusCode))
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, icon.MaxLocalBytes+1))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "icon_url_failed", "读取图片失败："+shortError(err))
+		return
+	}
+	if len(data) > icon.MaxLocalBytes {
+		writeError(w, http.StatusBadRequest, "invalid_icon", "图片超过 20MiB")
+		return
+	}
+	set, err := icon.NormalizeLocal(data)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_icon", "这个地址不是可用的图片："+err.Error())
+		return
+	}
+	s.logger.Printf("icon from URL %s", raw)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"icon_data": "data:image/png;base64," + base64.StdEncoding.EncodeToString(set.Icon256),
+		"url":       raw,
 	})
 }
 

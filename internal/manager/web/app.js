@@ -22,6 +22,7 @@
     iconFetched: false,
     iconLibrary: false,
     iconNasPath: '',
+    iconURL: '',
     importPlan: null,
     listTab: 'managed',
     selected: {},
@@ -207,13 +208,14 @@
     return String(appname).toLowerCase().replace(/\./g, '-') + '-main';
   }
 
-  function entryURL(appname, port) {
+  function entryURL(appname, port, path) {
+    var suffix = path ? path + '/' : '/';
     var fnHost = fnConnectHost();
-    if (fnHost) return appname ? 'https://' + fnEntryHost(appname) + '.' + fnHost + '/' : '';
+    if (fnHost) return appname ? 'https://' + fnEntryHost(appname) + '.' + fnHost + suffix : '';
     if (!port) return '';
     var host = location.hostname || 'localhost';
     if (host.indexOf(':') >= 0 && host.charAt(0) !== '[') host = '[' + host + ']';
-    return 'http://' + host + ':' + port + '/';
+    return 'http://' + host + ':' + port + suffix;
   }
 
   function fmtTime(s) {
@@ -295,8 +297,10 @@
   }
 
   function renderList(data) {
+    closeActionMenu();
     window.__lastList = data;
     var targets = data.targets || [];
+    window.__lastTargets = targets;
     var un = data.unmanaged || [];
     if ($('managedCount')) $('managedCount').textContent = targets.length;
     if ($('unmanagedCount')) $('unmanagedCount').textContent = un.length;
@@ -321,10 +325,10 @@
         } else {
           opText = '—';
         }
-        var url = entryURL(sp.appname, sp.port);
+        var url = entryURL(sp.appname, sp.port, sp.path);
         var fn = !!fnConnectHost();
         var lanBlocked = !fn && state.network && state.network.lan === false;
-        var label = fn ? url.replace(/^https:\/\//, '') : ':' + (sp.port || '') + '/';
+        var label = fn ? url.replace(/^https:\/\//, '') : ':' + (sp.port || '') + (sp.path || '') + '/';
         var entryHtml = url
           ? '<a class="mono entry-link" style="font-size:11.5px;word-break:break-all" href="' + esc(url) + '" data-entry="1" data-url="' + esc(url) + '" target="_blank" rel="noopener">' + esc(label) + '</a>'
           : '<span class="faint">未分配</span>';
@@ -335,21 +339,11 @@
           if (rt.state === 'running' || rt.state === 'installed_not_running') {
             actions.push('<button class="btn sm" data-act="open" data-id="' + esc(sp.id) + '" data-url="' + esc(url) + '" type="button">打开</button>');
           }
-          if (rt.state === 'running') {
-            actions.push('<button class="btn sm" data-act="stop" data-id="' + esc(sp.id) + '" type="button">暂停</button>');
-          } else if (rt.state === 'installed_not_running') {
-            actions.push('<button class="btn sm" data-act="start" data-id="' + esc(sp.id) + '" type="button">启动</button>');
-          }
-          if (rt.state === 'running' || rt.state === 'installed_not_running') {
-            actions.push('<button class="btn sm" data-act="desktop" data-id="' + esc(sp.id) + '" type="button">' + (sp.no_display ? '显示桌面' : '隐藏桌面') + '</button>');
-          }
           actions.push('<button class="btn sm" data-act="edit" data-id="' + esc(sp.id) + '" type="button">编辑</button>');
-          actions.push('<button class="btn sm" data-act="apply" data-id="' + esc(sp.id) + '" type="button">' + (rt.state === 'draft' ? '安装' : '重新应用') + '</button>');
-          if (rt.last_known_good_path) actions.push('<button class="btn sm" data-act="rollback" data-id="' + esc(sp.id) + '" type="button">回滚</button>');
-          if (rt.package_path) actions.push('<a class="btn sm" href="' + apiURL('/api/targets/' + encodeURIComponent(sp.id) + '/package') + '">下载</a>');
-          actions.push('<a class="btn sm" href="' + apiURL('/api/targets/' + encodeURIComponent(sp.id) + '/export') + '">导出</a>');
-          actions.push('<button class="btn sm" data-act="log" data-id="' + esc(sp.id) + '" type="button">日志</button>');
-          actions.push('<button class="btn sm danger" data-act="delete" data-id="' + esc(sp.id) + '" type="button">删除</button>');
+          if (rt.state === 'draft') {
+            actions.push('<button class="btn sm" data-act="apply" data-id="' + esc(sp.id) + '" type="button">安装</button>');
+          }
+          actions.push('<button class="btn sm more" data-act="more" data-id="' + esc(sp.id) + '" type="button" aria-haspopup="menu" aria-expanded="false">更多<span class="caret">▾</span></button>');
         } else {
           actions.push('<span class="faint" style="font-size:12px">处理中…</span>');
         }
@@ -435,9 +429,87 @@
     if (!btn) return;
     var id = btn.getAttribute('data-id');
     var act = btn.getAttribute('data-act');
+    if (act === 'more') {
+      openActionMenu(btn, id);
+      return;
+    }
+    runListAction(act, id, btn.getAttribute('data-url') || '');
+  }
+
+  // Secondary row actions live in one menu so the table keeps three controls
+  // per row on desktop and on mobile cards.
+  function closeActionMenu() {
+    var menu = document.getElementById('actionMenu');
+    if (menu) menu.remove();
+    var open = document.querySelectorAll('button[data-act="more"][aria-expanded="true"]');
+    for (var i = 0; i < open.length; i++) open[i].setAttribute('aria-expanded', 'false');
+  }
+
+  function openActionMenu(btn, id) {
+    var existing = document.getElementById('actionMenu');
+    var same = !!existing && existing.getAttribute('data-for') === id;
+    closeActionMenu();
+    if (same) return;
+    var target = findTarget(id);
+    if (!target) return;
+    var sp = target.spec, rt = target.runtime || {};
+    var url = entryURL(sp.appname, sp.port, sp.path);
+    var items = [];
+    var item = function (act, label, cls) {
+      return '<button type="button" role="menuitem" data-act="' + act + '" data-id="' + esc(id) + '"' +
+        (url ? ' data-url="' + esc(url) + '"' : '') +
+        (cls ? ' class="' + cls + '"' : '') + '>' + label + '</button>';
+    };
+    var canToggle = rt.state === 'running' || rt.state === 'installed_not_running';
+    if (rt.state === 'running') items.push(item('stop', '暂停'));
+    else if (rt.state === 'installed_not_running') items.push(item('start', '启动'));
+    if (canToggle) items.push(item('desktop', sp.no_display ? '显示桌面' : '隐藏桌面'));
+    items.push('<div class="menu-sep" role="separator"></div>');
+    items.push(item('apply', rt.state === 'draft' ? '安装' : '重新应用'));
+    if (rt.last_known_good_path) items.push(item('rollback', '回滚到上一版'));
+    items.push('<div class="menu-sep" role="separator"></div>');
+    if (rt.package_path) {
+      items.push('<a role="menuitem" href="' + apiURL('/api/targets/' + encodeURIComponent(id) + '/package') + '">下载安装包</a>');
+    }
+    items.push('<a role="menuitem" href="' + apiURL('/api/targets/' + encodeURIComponent(id) + '/export') + '">导出配置</a>');
+    items.push('<div class="menu-sep" role="separator"></div>');
+    items.push(item('log', '查看日志'));
+    items.push(item('delete', '删除应用', 'danger'));
+
+    var menu = document.createElement('div');
+    menu.id = 'actionMenu';
+    menu.className = 'action-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('data-for', id);
+    menu.innerHTML = items.join('');
+    document.body.appendChild(menu);
+
+    var rect = btn.getBoundingClientRect();
+    var width = menu.offsetWidth || 190;
+    var height = menu.offsetHeight || 0;
+    var left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    var top = rect.bottom + 6;
+    if (height && top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+
+    menu.addEventListener('click', function (ev) {
+      var el = ev.target.closest('[data-act]');
+      var act = el ? el.getAttribute('data-act') : '';
+      var dataID = el ? el.getAttribute('data-id') : '';
+      var dataURL = el ? (el.getAttribute('data-url') || '') : '';
+      closeActionMenu();
+      if (act) runListAction(act, dataID, dataURL);
+    });
+    var first = menu.querySelector('[data-act]');
+    if (first) first.focus();
+  }
+
+  function runListAction(act, id, url) {
     if (act === 'open') {
       var t = findTarget(id);
-      openEntry(btn.getAttribute('data-url') || (t ? entryURL(t.spec.appname, t.spec.port) : ''));
+      openEntry(url || (t ? entryURL(t.spec.appname, t.spec.port, t.spec.path) : ''));
     } else if (act === 'edit') {
       var t2 = findTarget(id);
       if (t2) startEdit(t2);
@@ -878,6 +950,7 @@
       state.iconFetched = false;
       state.iconLibrary = false;
       state.iconNasPath = '';
+      state.iconURL = '';
       setIconPreview(state.iconData);
       errBox.textContent = '';
     }, function (msg) {
@@ -995,10 +1068,62 @@
       state.iconFetched = false;
       state.iconLibrary = false;
       state.iconNasPath = path;
+      state.iconURL = '';
       setIconPreview(state.iconData);
       $('iconError').textContent = '';
       close();
       toast('已从 NAS 读取图标');
+    }).catch(function (err) {
+      if (errBox) errBox.textContent = msgOf(err);
+    });
+  }
+
+  // Downloads an icon straight from an http(s) address. The manager fetches it
+  // (not the browser) so LAN-only images behind the NAS also work.
+  function onIconURL() {
+    openModal('从网络地址读取图标',
+      '<div class="field"><label for="iconUrlInput">图片地址</label><input id="iconUrlInput" class="input mono" placeholder="https://example.com/icon.png" autocomplete="off" spellcheck="false"><div class="help">http/https 直链；PNG/JPEG/WebP/BMP/GIF/ICO 均可，任意尺寸会缩放到 256×256，最大 20MiB。内网图片也可以，回环地址需要先勾选“允许本机目标”。</div></div>' +
+      '<div id="iconUrlError" class="error"></div>',
+      [
+        { label: '取消' },
+        { label: '读取', cls: 'primary', onClick: function (close) { readIconFromURL(close); } }
+      ]);
+    var input = $('iconUrlInput');
+    if (input) {
+      input.value = state.iconURL || '';
+      setTimeout(function () { input.focus(); }, 30);
+    }
+  }
+
+  function readIconFromURL(close) {
+    var input = $('iconUrlInput');
+    var errBox = $('iconUrlError');
+    var url = input ? input.value.trim() : '';
+    if (!url) {
+      if (errBox) errBox.textContent = '请填写图片地址';
+      return;
+    }
+    if (errBox) errBox.textContent = '';
+    api('/api/icon-url', {
+      method: 'POST',
+      body: {
+        url: url,
+        dns_server: $('dns_server').value.trim(),
+        skip_tls_verify: $('skip_tls_verify').checked,
+        allow_loopback: $('allow_loopback').checked
+      }
+    }).then(function (res) {
+      if (!res || !res.icon_data) throw new Error('没有返回图标');
+      state.iconData = res.icon_data;
+      state.iconRemove = false;
+      state.iconFetched = false;
+      state.iconLibrary = false;
+      state.iconNasPath = '';
+      state.iconURL = res.url || url;
+      setIconPreview(state.iconData);
+      $('iconError').textContent = '';
+      close();
+      toast('已从网络地址读取图标');
     }).catch(function (err) {
       if (errBox) errBox.textContent = msgOf(err);
     });
@@ -1033,6 +1158,7 @@
       state.iconFetched = true;
       state.iconLibrary = false;
       state.iconNasPath = '';
+      state.iconURL = '';
       setIconPreview(state.iconData);
       box.textContent = '';
     }).catch(function (err) {
@@ -1072,6 +1198,7 @@
       state.iconFetched = false;
       state.iconLibrary = true;
       state.iconNasPath = '';
+      state.iconURL = '';
       setIconPreview(state.iconData);
       box.textContent = res.slug ? '图标库命中：' + res.slug : '';
     }).catch(function (err) {
@@ -1087,6 +1214,7 @@
     state.iconFetched = false;
     state.iconLibrary = false;
     state.iconNasPath = '';
+    state.iconURL = '';
     state.iconRemove = !!state.editId && state.editHasIcon;
     $('iconFile').value = '';
     $('iconError').textContent = '';
@@ -1108,6 +1236,7 @@
     state.iconFetched = false;
     state.iconLibrary = false;
     state.iconNasPath = '';
+    state.iconURL = '';
     $('iconFile').value = '';
     $('iconError').textContent = '';
     setIconPreview(defaultIconURL());
@@ -1119,6 +1248,7 @@
     $('description').value = '';
     $('version').value = '1.0.0';
     $('entry_title').value = '';
+    $('path').value = '';
     $('ui_type').value = 'url';
     $('all_users').checked = false;
     $('no_display').checked = false;
@@ -1179,6 +1309,7 @@
     $('description').value = t.spec.description || '';
     $('version').value = t.spec.version || '1.0.0';
     $('entry_title').value = t.spec.entry_title || '';
+    $('path').value = t.spec.path || '';
     $('ui_type').value = t.spec.ui_type || 'url';
     $('install_volume').value = t.spec.install_volume || '1';
     $('all_users').checked = !!t.spec.all_users;
@@ -1419,6 +1550,16 @@
     return s.length >= 3 && s.length <= 32 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(s);
   }
 
+  function pathError() {
+    var p = $('path').value.trim();
+    if (!p || p === '/') return '';
+    if (p.charAt(0) !== '/') return '路径必须以 / 开头';
+    if (p.length > 128) return '路径最多 128 字节';
+    if (p.indexOf('//') >= 0 || p.indexOf('/./') >= 0 || p.indexOf('/../') >= 0) return '路径不能包含 //、/./ 或 /../';
+    if (/[?#\s]/.test(p)) return '路径不能带 ?、# 或空格';
+    return '';
+  }
+
   function checkName() {
     var name = $('appname').value.trim();
     var box = $('appnameMsg');
@@ -1459,6 +1600,7 @@
       target_url: $('target_url').value.trim(),
       mode: state.mode,
       entry_title: $('entry_title').value.trim(),
+      path: $('path').value.trim(),
       ui_type: $('ui_type').value,
       all_users: $('all_users').checked,
       no_display: $('no_display').checked,
@@ -1486,9 +1628,10 @@
       ['局域网直连', d.mode === 'direct' ? '不适用' : (d.lan_direct ? '开启' : '关闭')],
       ['显示名称', d.display_name],
       ['appname', d.appname],
-      ['入口', fnConnectHost() ? (d.appname ? entryURL(d.appname, state.editPort) : '生成时按 appname 生成应用子域') : (state.editPort ? entryURL(d.appname, state.editPort) : '生成时自动分配端口')],
+      ['入口路径', d.path || '/'],
+      ['入口', fnConnectHost() ? (d.appname ? entryURL(d.appname, state.editPort, d.path) : '生成时按 appname 生成应用子域') : (state.editPort ? entryURL(d.appname, state.editPort, d.path) : '生成时自动分配端口')],
       ['安装卷', '卷 ' + d.install_volume],
-      ['图标', state.iconNasPath ? 'NAS 文件（待保存）' : (state.iconFetched ? '从目标站点抓取（待保存）' : (state.iconLibrary ? '从图标库获取（待保存）' : (state.iconData ? '自定义上传（待保存）' : (state.iconRemove ? '恢复默认' : (state.editHasIcon ? '当前为自定义' : '默认')))))],
+      ['图标', state.iconNasPath ? 'NAS 文件（待保存）' : (state.iconURL ? '网络地址（待保存）' : (state.iconFetched ? '从目标站点抓取（待保存）' : (state.iconLibrary ? '从图标库获取（待保存）' : (state.iconData ? '自定义上传（待保存）' : (state.iconRemove ? '恢复默认' : (state.editHasIcon ? '当前为自定义' : '默认'))))))],
       ['DNS 服务器', d.dns_server || '系统默认'],
       ['Basic Auth', d.basic_auth ? ('开启 · ' + d.basic_auth.username) : '关闭'],
       ['跳过证书校验', d.skip_tls_verify ? '是' : '否'],
@@ -1526,6 +1669,11 @@
       } else $('descError').textContent = '';
       if (!ok) return false;
       return checkName();
+    }
+    if (n === 3) {
+      var pe = pathError();
+      $('pathError').textContent = pe;
+      return !pe;
     }
     return true;
   }
@@ -1719,6 +1867,12 @@
     $('iconFetch').addEventListener('click', onIconFetch);
     $('iconLibrary').addEventListener('click', onIconLibrary);
     $('iconNas').addEventListener('click', onIconNas);
+    if ($('iconUrl')) $('iconUrl').addEventListener('click', onIconURL);
+    if ($('iconMenu')) {
+      $('iconMenu').addEventListener('click', function (e) {
+        if (e.target.closest('button')) $('iconMenu').open = false;
+      });
+    }
     $('nextBtn').addEventListener('click', next);
     // The rail lets you jump back to an earlier step (for example to change the
     // target of an existing app); forward navigation always re-validates.
@@ -1745,6 +1899,7 @@
       $('appnameMsg').textContent = '3–32 位，字母或数字开头，可用 . _ -。';
     });
     $('target_url').addEventListener('input', onTargetInput);
+    if ($('path')) $('path').addEventListener('input', function () { $('pathError').textContent = ''; });
     if ($('quickLocalhost')) $('quickLocalhost').addEventListener('click', function () { applyQuickHost('localhost'); });
     if ($('quickLoopback')) $('quickLoopback').addEventListener('click', function () { applyQuickHost('127.0.0.1'); });
     document.querySelectorAll('.mode-card').forEach(function (b) {
@@ -1753,6 +1908,19 @@
     $('auth_on').addEventListener('change', function () {
       $('authFields').style.display = $('auth_on').checked ? '' : 'none';
     });
+
+    document.addEventListener('click', function (e) {
+      if (!document.getElementById('actionMenu')) return;
+      if (e.target.closest('#actionMenu') || e.target.closest('button[data-act="more"]')) return;
+      closeActionMenu();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeActionMenu();
+    });
+    window.addEventListener('resize', closeActionMenu);
+    window.addEventListener('scroll', function (e) {
+      if (e.target === document || e.target === window) closeActionMenu();
+    }, true);
   }
 
   document.addEventListener('DOMContentLoaded', init);

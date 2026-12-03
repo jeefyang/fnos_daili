@@ -240,6 +240,42 @@ func TestRootMountRewritesWithoutPrefix(t *testing.T) {
 	}
 }
 
+func TestEntryPathRedirectsRootAndForwardsPath(t *testing.T) {
+	seen := make(chan string, 1)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.URL.Path
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer target.Close()
+
+	c := reverseConfig(t, target.URL, true)
+	c.Path = "/admin/"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Path != "/admin" {
+		t.Fatalf("Path = %q, want /admin", c.Path)
+	}
+	h, err := New(c, Options{Root: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(h)
+	defer s.Close()
+
+	resp := get(t, s, "/?x=1", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/admin/?x=1" {
+		t.Fatalf("root: status = %d Location = %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp = get(t, s, "/admin/x?q=1", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("entry path status = %d", resp.StatusCode)
+	}
+	if p := <-seen; p != "/admin/x" {
+		t.Fatalf("target path = %q, want /admin/x", p)
+	}
+}
+
 func TestReverseStartupRejectsLoopback(t *testing.T) {
 	c := reverseConfig(t, "http://127.0.0.1:9", false)
 	if _, err := New(c, Options{}); err == nil {

@@ -46,13 +46,14 @@ type Options struct {
 }
 
 type Handler struct {
-	cfg      *proxyconfig.Config
-	target   *url.URL
-	prefix   string
-	guard    *guard.Guard
-	resolver guard.Resolver
-	proxy    *httputil.ReverseProxy
-	logger   *log.Logger
+	cfg       *proxyconfig.Config
+	target    *url.URL
+	prefix    string
+	entryPath string
+	guard     *guard.Guard
+	resolver  guard.Resolver
+	proxy     *httputil.ReverseProxy
+	logger    *log.Logger
 }
 
 func New(cfg *proxyconfig.Config, opts Options) (*Handler, error) {
@@ -75,10 +76,11 @@ func New(cfg *proxyconfig.Config, opts Options) (*Handler, error) {
 		prefix = ""
 	}
 	h := &Handler{
-		cfg:    cfg,
-		target: target,
-		prefix: prefix,
-		logger: logger,
+		cfg:       cfg,
+		target:    target,
+		prefix:    prefix,
+		entryPath: cfg.Path,
+		logger:    logger,
 	}
 	if cfg.Direct() {
 		return h, nil
@@ -128,6 +130,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r.Header.Del("Authorization")
 		r.Header.Del("Proxy-Authorization")
+	}
+	if h.entryPath != "" && r.URL.Path == "/" && isNavigation(r) {
+		// The desktop entry and FN Connect open the entry path; a browser that
+		// lands on the origin root should follow it instead of the target root.
+		location := h.entryPath + "/"
+		if r.URL.RawQuery != "" {
+			location += "?" + r.URL.RawQuery
+		}
+		w.Header().Set("Location", location)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusFound)
+		return
 	}
 	if h.cfg.Direct() {
 		h.redirect(rw, r)

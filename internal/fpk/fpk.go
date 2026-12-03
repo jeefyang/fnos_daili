@@ -272,6 +272,10 @@ type uiConfig struct {
 
 func buildUIConfig(s spec.ProxySpec) ([]byte, error) {
 	entryName := s.AppName + ".main"
+	entryURL := "/"
+	if s.Path != "" {
+		entryURL = s.Path + "/"
+	}
 	cfg := uiConfig{URL: map[string]uiEntry{
 		entryName: {
 			Title:     s.EntryTitle,
@@ -279,7 +283,7 @@ func buildUIConfig(s spec.ProxySpec) ([]byte, error) {
 			Type:      s.UIType,
 			Protocol:  "http",
 			Port:      fmt.Sprint(s.Port),
-			URL:       "/",
+			URL:       entryURL,
 			AllUsers:  s.AllUsers,
 			NoDisplay: s.NoDisplay,
 			FileTypes: s.FileTypes,
@@ -312,6 +316,7 @@ type proxyConfig struct {
 	AppName   string          `json:"appname"`
 	Mode      string          `json:"mode"`
 	Target    string          `json:"target"`
+	Path      string          `json:"path,omitempty"`
 	DNS       string          `json:"dns,omitempty"`
 	TLS       *tlsConfig      `json:"tls,omitempty"`
 	Guard     *guardConfig    `json:"guard,omitempty"`
@@ -326,6 +331,7 @@ func buildProxyConfig(s spec.ProxySpec) ([]byte, error) {
 		AppName: s.AppName,
 		Mode:    s.Mode,
 		Target:  s.TargetURL,
+		Path:    s.Path,
 		DNS:     s.DNSServer,
 		Timeouts: timeoutsConfig{
 			Dial:           "10s",

@@ -30,10 +30,13 @@ type Timeouts struct {
 }
 
 type Config struct {
-	Schema    int             `json:"schema"`
-	AppName   string          `json:"appname"`
-	Mode      string          `json:"mode"`
-	Target    string          `json:"target"`
+	Schema  int    `json:"schema"`
+	AppName string `json:"appname"`
+	Mode    string `json:"mode"`
+	Target  string `json:"target"`
+	// Path is the entry path the browser opens, e.g. "/admin". Requests keep
+	// their path when forwarded, matching watchcow's path merge.
+	Path      string          `json:"path,omitempty"`
 	DNS       string          `json:"dns,omitempty"`
 	TLS       TLS             `json:"tls"`
 	Guard     Guard           `json:"guard"`
@@ -84,6 +87,11 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("target: %w", err)
 	}
 	c.Target = normalized
+	entryPath, err := spec.NormalizeEntryPath(c.Path)
+	if err != nil {
+		return fmt.Errorf("path: %w", err)
+	}
+	c.Path = entryPath
 	c.DNS = strings.TrimSpace(c.DNS)
 	if err := dnsx.Validate(c.DNS); err != nil {
 		return err

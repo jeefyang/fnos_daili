@@ -30,6 +30,7 @@ type ExportTarget struct {
 	TargetURL     string      `json:"target_url"`
 	Mode          string      `json:"mode"`
 	EntryTitle    string      `json:"entry_title,omitempty"`
+	Path          string      `json:"path,omitempty"`
 	UIType        string      `json:"ui_type,omitempty"`
 	AllUsers      bool        `json:"all_users"`
 	NoDisplay     bool        `json:"no_display,omitempty"`
@@ -37,6 +38,7 @@ type ExportTarget struct {
 	InstallVolume string      `json:"install_volume,omitempty"`
 	SkipTLSVerify bool        `json:"skip_tls_verify,omitempty"`
 	AllowLoopback bool        `json:"allow_loopback,omitempty"`
+	LanDirect     bool        `json:"lan_direct,omitempty"`
 	DNSServer     string      `json:"dns_server,omitempty"`
 	BasicAuth     *ExportAuth `json:"basic_auth,omitempty"`
 	Icon          string      `json:"icon,omitempty"`
@@ -97,6 +99,7 @@ func exportTargetOf(t state.Target, withIcons bool) ExportTarget {
 		TargetURL:     t.Spec.TargetURL,
 		Mode:          t.Spec.Mode,
 		EntryTitle:    t.Spec.EntryTitle,
+		Path:          t.Spec.Path,
 		UIType:        t.Spec.UIType,
 		AllUsers:      t.Spec.AllUsers,
 		NoDisplay:     t.Spec.NoDisplay,
@@ -104,6 +107,7 @@ func exportTargetOf(t state.Target, withIcons bool) ExportTarget {
 		InstallVolume: t.Spec.InstallVolume,
 		SkipTLSVerify: t.Spec.SkipTLSVerify,
 		AllowLoopback: t.Spec.AllowLoopback,
+		LanDirect:     t.Spec.LanDirect,
 		DNSServer:     t.Spec.DNSServer,
 		Port:          t.Spec.Port,
 		State:         t.Runtime.State,

@@ -68,6 +68,34 @@ func TestNormalizeProxySpecLanDirect(t *testing.T) {
 	}
 }
 
+func TestNormalizeProxySpecEntryPath(t *testing.T) {
+	cases := map[string]string{
+		"":         "",
+		"/":        "",
+		"/admin":   "/admin",
+		"/admin/":  "/admin",
+		"/a/b-c_1": "/a/b-c_1",
+	}
+	for in, want := range cases {
+		s := validSpec()
+		s.Path = in
+		got, err := NormalizeProxySpec(s)
+		if err != nil {
+			t.Fatalf("path %q: %v", in, err)
+		}
+		if got.Path != want {
+			t.Fatalf("path %q normalized to %q, want %q", in, got.Path, want)
+		}
+	}
+	for _, bad := range []string{"admin", "/a//b", "/a/../b", "/a?b", "/a#b", "/" + strings.Repeat("a", 128)} {
+		s := validSpec()
+		s.Path = bad
+		if _, err := NormalizeProxySpec(s); err == nil || !strings.Contains(err.Error(), "path") {
+			t.Fatalf("path %q: err = %v, want path error", bad, err)
+		}
+	}
+}
+
 func TestNormalizeProxySpecRejectsInvalid(t *testing.T) {
 	tests := []struct {
 		name  string

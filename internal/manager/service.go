@@ -101,6 +101,7 @@ type SpecInput struct {
 	TargetURL     string     "json:\"target_url\""
 	Mode          string     "json:\"mode\""
 	EntryTitle    string     "json:\"entry_title\""
+	Path          string     "json:\"path\""
 	UIType        string     "json:\"ui_type\""
 	AllUsers      bool       "json:\"all_users\""
 	NoDisplay     bool       "json:\"no_display\""
@@ -137,6 +138,7 @@ type SpecView struct {
 	TargetURL     string    "json:\"target_url\""
 	Mode          string    "json:\"mode\""
 	EntryTitle    string    "json:\"entry_title\""
+	Path          string    "json:\"path\""
 	UIType        string    "json:\"ui_type\""
 	Port          int       "json:\"port\""
 	AllUsers      bool      "json:\"all_users\""
@@ -433,6 +435,7 @@ func (s *Service) specFromInput(in SpecInput, existingAuth *spec.BasicAuth, defa
 		TargetURL:     strings.TrimSpace(in.TargetURL),
 		Mode:          strings.TrimSpace(in.Mode),
 		EntryTitle:    strings.TrimSpace(in.EntryTitle),
+		Path:          strings.TrimSpace(in.Path),
 		UIType:        strings.TrimSpace(in.UIType),
 		AllUsers:      in.AllUsers,
 		NoDisplay:     in.NoDisplay,
@@ -595,7 +598,7 @@ func decodeIconDataURL(s string) ([]byte, error) {
 func sameInstallInput(a, b spec.ProxySpec) bool {
 	return a.AppName == b.AppName && a.DisplayName == b.DisplayName &&
 		a.Description == b.Description && a.Version == b.Version &&
-		a.TargetURL == b.TargetURL && a.Mode == b.Mode && a.EntryTitle == b.EntryTitle &&
+		a.TargetURL == b.TargetURL && a.Mode == b.Mode && a.EntryTitle == b.EntryTitle && a.Path == b.Path &&
 		a.UIType == b.UIType && a.AllUsers == b.AllUsers && a.NoDisplay == b.NoDisplay &&
 		a.InstallVolume == b.InstallVolume && a.SkipTLSVerify == b.SkipTLSVerify &&
 		a.AllowLoopback == b.AllowLoopback && a.LanDirect == b.LanDirect && sameAuth(a.BasicAuth, b.BasicAuth)
@@ -643,7 +646,7 @@ func viewOf(t state.Target) TargetView {
 	sp := SpecView{
 		ID: t.Spec.ID, AppName: t.Spec.AppName, DisplayName: t.Spec.DisplayName,
 		Description: t.Spec.Description, Version: t.Spec.Version, TargetURL: t.Spec.TargetURL,
-		Mode: t.Spec.Mode, EntryTitle: t.Spec.EntryTitle, UIType: t.Spec.UIType,
+		Mode: t.Spec.Mode, EntryTitle: t.Spec.EntryTitle, Path: t.Spec.Path, UIType: t.Spec.UIType,
 		Port: t.Spec.Port, AllUsers: t.Spec.AllUsers, NoDisplay: t.Spec.NoDisplay, FileTypes: t.Spec.FileTypes,
 		InstallVolume: t.Spec.InstallVolume, SkipTLSVerify: t.Spec.SkipTLSVerify,
 		AllowLoopback: t.Spec.AllowLoopback, LanDirect: t.Spec.LanDirect, DNSServer: t.Spec.DNSServer,

@@ -16,7 +16,11 @@
 
 ## 入口 (Entry)
 
-fnOS 应用在桌面或应用中心暴露出来的打开方式，带标题、图标、`ui_type`、`all_users`、`url` 等字段。沿用 watchcow 的入口模型；fnOS 允许一个应用有多个入口，本项目每个代理应用只生成一个。代理应用的入口 `url` 是 `/`、`port` 是分配到的独立端口；托管台的入口 `url` 是 CGI 路径。两者都不指向目标地址。
+fnOS 应用在桌面或应用中心暴露出来的打开方式，带标题、图标、`ui_type`、`all_users`、`url` 等字段。沿用 watchcow 的入口模型；fnOS 允许一个应用有多个入口，本项目每个代理应用只生成一个。代理应用的入口 `url` 是 `/`（设置了入口路径时为 `<path>/`）、`port` 是分配到的独立端口；托管台的入口 `url` 是 CGI 路径。两者都不指向目标地址。
+
+## 入口路径 (entry path)
+
+代理应用可选的前缀路径，如 `/admin`，写进入口 `url`，桌面图标与 FN Connect 都从这里打开，对应 watchcow 的 `path`。反向代理不剥掉它：`/admin/x` 原样转发到 `target/admin/x`，所以目标本身要能在这个路径下响应；浏览器直接访问入口根路径时会 302 到该路径。直连与局域网直连同样把请求路径原样拼到目标 origin 后。
 
 ## 应用子域 (fnDomain)
 
@@ -109,3 +113,7 @@ CGI 入口的固定路径前缀 `/cgi/ThirdParty/<appname>/index.cgi`。托管�
 ## 图标库 (Icon library)
 
 托管台按显示名称或 appname 去 dashboard-icons（默认 `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/`）查一张大尺寸 PNG，作为站点图标太小或缺失时的兜底，思路与 watchcow 的 CDN 图标一致。只在用户点按“从图标库获取”时出站，匹配到后同样归一化成 256 与 64 档 PNG 并作为待保存的自定义图标。
+
+## 网络图标 (Remote icon)
+
+用户给出的 http(s) 图片直链，由托管台（不是浏览器）下载后按 NAS 图标同样的规则归一化，因此内网图片也能用；回环地址仍需“允许本机目标”。`POST /api/icon-url` 只接受 http/https、最大 20MiB，并经目标拦截，失败时不会留下半张图。

@@ -125,15 +125,23 @@
           <div class="field">
             <label>应用图标</label>
             <div class="icon-row">
-              <img id="iconPreview" class="icon-preview" alt="图标预览">
+              <img id="iconPreview" class="icon-preview" alt="">
               <div class="icon-actions">
                 <input id="iconFile" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/x-icon,image/vnd.microsoft.icon,.ico,.webp,.bmp" hidden>
-                <button id="iconPick" class="btn sm" type="button">选择图片</button>
-                <button id="iconNas" class="btn sm" type="button">从 NAS 读取</button>
-                <button id="iconFetch" class="btn sm" type="button">从站点获取</button>
-                <button id="iconLibrary" class="btn sm" type="button">从图标库获取</button>
-                <button id="iconReset" class="btn sm ghost" type="button">恢复默认</button>
-                <div class="help">PNG/JPEG/WebP/BMP/GIF/ICO，任意尺寸都会自动缩放到 256×256；非正方形会按长边缩放并居中留边，保证整张图都在。大图会先在浏览器里压缩，也可填 NAS 上的绝对路径直接读取。保存时裁成 256 与 64 两档。</div>
+                <div class="icon-buttons">
+                  <button id="iconPick" class="btn sm" type="button">上传图片</button>
+                  <details class="menu" id="iconMenu">
+                    <summary class="btn sm">其他来源<span class="caret">▾</span></summary>
+                    <div class="menu-list" role="menu">
+                      <button id="iconNas" type="button" role="menuitem">从 NAS 读取…</button>
+                      <button id="iconUrl" type="button" role="menuitem">从网络地址…</button>
+                      <button id="iconFetch" type="button" role="menuitem">从目标站点抓取</button>
+                      <button id="iconLibrary" type="button" role="menuitem">从图标库查找</button>
+                    </div>
+                  </details>
+                  <button id="iconReset" class="btn sm ghost" type="button">恢复默认</button>
+                </div>
+                <div class="help">PNG/JPEG/WebP/BMP/GIF/ICO，任意尺寸都会自动缩放到 256×256；非正方形会按长边缩放并居中留边，保证整张图都在。大图会先在浏览器里压缩，也可从 NAS 路径或网络地址读取。保存时裁成 256 与 64 两档。</div>
                 <div id="iconError" class="error"></div>
               </div>
             </div>
@@ -164,11 +172,17 @@
               <input id="entry_title" class="input" maxlength="32" placeholder="默认同显示名称">
             </div>
             <div class="field">
-              <label for="install_volume">安装卷</label>
-              <select id="install_volume" class="select"></select>
+              <label for="path">入口路径</label>
+              <input id="path" class="input mono" placeholder="留空为根路径，例如 /admin" autocomplete="off" spellcheck="false">
+              <div class="help">桌面入口与 FN Connect 都会打开这条路径；代理把请求路径原样转给目标，目标需要能在这个路径下响应。</div>
+              <div id="pathError" class="error"></div>
             </div>
           </div>
           <div class="grid-2">
+            <div class="field">
+              <label for="install_volume">安装卷</label>
+              <select id="install_volume" class="select"></select>
+            </div>
             <div class="field">
               <label for="ui_type">打开方式</label>
               <select id="ui_type" class="select">
@@ -177,10 +191,10 @@
               </select>
               <div class="help">反代入口是独立 origin；内嵌可能受目标站 CSP/X-Frame-Options 限制。</div>
             </div>
-            <div class="field">
-              <label>可见性</label>
-              <label class="check"><input id="all_users" type="checkbox"><span><span class="t">所有用户可见</span><span class="d">只控制桌面图标，不是鉴权。</span></span></label>
-            </div>
+          </div>
+          <div class="field">
+            <label>可见性</label>
+            <label class="check"><input id="all_users" type="checkbox"><span><span class="t">所有用户可见</span><span class="d">只控制桌面图标，不是鉴权。</span></span></label>
           </div>
           <div class="field" id="reverseOnly1">
             <label class="check" id="lanDirectRow" style="margin-bottom:16px"><input id="lan_direct" type="checkbox"><span><span class="t">局域网内直接打开原始地址</span><span class="d">局域网访问时 302 到目标的原始 IP / 端口；外网（FN Connect）仍走反向代理。直连由浏览器访问目标，跳过证书校验不生效。</span></span></label>

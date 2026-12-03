@@ -33,14 +33,18 @@ type BasicAuth struct {
 
 // ProxySpec is the user-editable description of one generated proxy app.
 type ProxySpec struct {
-	ID            string   `json:"id"`
-	AppName       string   `json:"appname"`
-	DisplayName   string   `json:"display_name"`
-	Description   string   `json:"description"`
-	Version       string   `json:"version"`
-	TargetURL     string   `json:"target_url"`
-	Mode          string   `json:"mode"`
-	EntryTitle    string   `json:"entry_title"`
+	ID          string `json:"id"`
+	AppName     string `json:"appname"`
+	DisplayName string `json:"display_name"`
+	Description string `json:"description"`
+	Version     string `json:"version"`
+	TargetURL   string `json:"target_url"`
+	Mode        string `json:"mode"`
+	EntryTitle  string `json:"entry_title"`
+	// Path is the entry path, e.g. "/admin". The desktop entry and the FN
+	// Connect subdomain open it, and the proxy forwards that path to the target
+	// unchanged, matching watchcow's path merge.
+	Path          string   `json:"path"`
 	UIType        string   `json:"ui_type"`
 	Port          int      `json:"port"`
 	AllUsers      bool     `json:"all_users"`
@@ -71,8 +75,36 @@ var (
 	appNameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	versionRE    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$`)
 	volumeRE     = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	entryPathRE  = regexp.MustCompile(`^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$`)
 	bcryptCost12 = regexp.MustCompile(`^\$2[aby]\$12\$[./A-Za-z0-9]{53}$`)
 )
+
+// NormalizeEntryPath canonicalizes the entry path: empty and "/" mean the
+// origin root, a trailing slash is dropped, and dot segments are rejected.
+func NormalizeEntryPath(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" || p == "/" {
+		return "", nil
+	}
+	if !strings.HasPrefix(p, "/") {
+		return "", fmt.Errorf("路径必须以 / 开头")
+	}
+	if len(p) > 128 {
+		return "", fmt.Errorf("路径最多 128 字节")
+	}
+	if strings.Contains(p, "//") || strings.Contains(p, "/./") || strings.Contains(p, "/../") ||
+		p == "/." || p == "/.." {
+		return "", fmt.Errorf("路径不能包含 //、/./ 或 /../")
+	}
+	p = strings.TrimRight(p, "/")
+	if p == "" {
+		return "", nil
+	}
+	if !entryPathRE.MatchString(p) {
+		return "", fmt.Errorf("路径只能包含 URL 路径字符，不能带 ? 或 #")
+	}
+	return p, nil
+}
 
 // NormalizeProxySpec validates fields and fills defaults. It does not persist anything.
 func ValidateAppName(appname string) error {
@@ -140,6 +172,12 @@ func NormalizeProxySpec(in ProxySpec) (ProxySpec, error) {
 	if !validText(out.EntryTitle, 1, 32) {
 		return out, invalid("entry_title", "must be 1-32 characters without line breaks")
 	}
+
+	entryPath, err := NormalizeEntryPath(out.Path)
+	if err != nil {
+		return out, invalid("path", "%v", err)
+	}
+	out.Path = entryPath
 
 	if out.InstallVolume != "" && !volumeRE.MatchString(out.InstallVolume) {
 		return out, invalid("install_volume", "must contain only letters, digits, '.', '_' or '-'")

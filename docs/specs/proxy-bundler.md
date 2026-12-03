@@ -45,7 +45,7 @@
 2. appname 是包身份；首次安装后不可更改。改名 = 删除后新建。
 3. 包内 `config.json` 是运行时唯一配置源；托管台状态是编辑源。任何字段变化 = 重新生成 + 重装。
 4. 代理入口使用独立 TCP 端口，范围 `20000–29999`；托管台入口不使用 TCP 端口。
-5. 代理入口 URL 是 `http://<fnos-host>:<port>/`；不是目标地址，也不带 CGI 前缀。
+5. 代理入口 URL 是 `http://<fnos-host>:<port>/`，设置入口路径时为 `http://<fnos-host>:<port><path>/`；不是目标地址，也不带 CGI 前缀。
 6. 托管台进程只监听 Unix socket；不监听 TCP；不信任任何客户端提供的 `X-Trim-*` 管理员头。
 7. 安装/卸载/启动/停止/状态查询全部通过 `appcenter-cli`；`install-fpk` 退出码 0 不等于成功，必须看输出标记和 `list/status`。
 8. 代理应用 run-as package；托管台 run-as root（只有它需要调 CLI）。
@@ -68,7 +68,7 @@
 ### 3.2 代理应用
 
 - appname：用户填写，3–32 位，正则 `^[A-Za-z0-9][A-Za-z0-9._-]*$`。
-- 入口：`<appname>.main`，`url=/`，`port=<port>`，`type=url`（默认）或 `iframe`，`all_users=false`（默认，可改 true），`no_display=false`（默认，可改 true）。
+- 入口：`<appname>.main`，`url=<path>/`（未设置路径时为 `/`），`port=<port>`，`type=url`（默认）或 `iframe`，`all_users=false`（默认，可改 true），`no_display=false`（默认，可改 true）。
 - 端口：托管台生成时从 `20000–29999` 分配，写 manifest `service_port` 与 `ui/config.port`；首次分配后不可改，改端口 = 删除后新建。
 - 进程：`${TRIM_APPDEST}/bin/proxy`，run-as package。
 - 模式：`--mode serve --listen 0.0.0.0:<port>`：常驻，监听独立 TCP 端口；HTTP/1.1 与 WebSocket Upgrade 都支持。
@@ -99,6 +99,7 @@ type TargetSpec struct {
     TargetURL      string     `json:"target_url"`     // 规范化 origin
     Mode           string     `json:"mode"`           // reverse | direct
     EntryTitle     string     `json:"entry_title"`
+    Path           string     `json:"path"`           // 入口路径，如 /admin；空表示根
     UIType         string     `json:"ui_type"`        // url | iframe
     Port           int        `json:"port"`           // 20000-29999，托管台分配
     AllUsers       bool       `json:"all_users"`      // 默认 false
@@ -127,6 +128,7 @@ type BasicAuth struct {
 | `description` | 0–120 个 Unicode 字符，不能含换行；写 manifest 时转义 |
 | `version` | `^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$`，最长 32；默认 `1.0.0` |
 | `entry_title` | 1–32 个 Unicode 字符；默认等于 display_name |
+| `path` | 入口路径，以 `/` 开头，空或 `/` 表示根；去掉尾部 `/`，拒绝 `//`、`.`/`..` 段、`?`、`#`；入口 `url` 为 `<path>/`，反代按原路径转发 |
 | `ui_type` | `url` 或 `iframe`；默认 `url` |
 | `port` | `20000–29999`；托管台创建时分配，之后不可改；改端口 = 删除后新建 |
 | `install_volume` | `^[A-Za-z0-9._-]+$`；默认取 `appcenter-cli default-volume`，失败回退 `1` |
@@ -173,6 +175,7 @@ type BasicAuth struct {
   "appname": "proxy.home.9f3a",
   "mode": "reverse",
   "target": "http://192.168.1.10:8123",
+  "path": "/admin",
   "dns": "223.5.5.5",
   "tls": { "skip_verify": false },
   "guard": { "allow_loopback": false },
@@ -193,6 +196,7 @@ type BasicAuth struct {
 - `schema`、`appname`、`mode`、`target` 必填；`appname` 只作身份标识，不再拼入口前缀；`mode` 只允许 `reverse`/`direct`。
 - 端口不写进 `config.json`；由 `cmd/main` 的 `--listen` 传入，值来自生成时的分配。
 - `dns` 可选，只在 reverse 出现；值是 IP 字面量，端口固定 53；缺省或空串用系统解析器。代理用它解析目标域名，也用它做目标拦截的地址解析；拨号连解析出的 IP，Host/SNI 仍是目标主机名。
+- `path` 可选；有值时代理把浏览器导航到入口根路径的 302 跳到 `<path>/`，其余请求路径原样转发（与 watchcow 的 path 合并一致）。
 - `basic_auth` 只在 reverse 出现；direct 出现即启动失败。
 - `timeouts` 缺省用上面的值；解析失败即启动失败。
 - 未知键忽略（向前兼容）。
@@ -396,7 +400,7 @@ checksum=<md5(app.tgz)>
 - 写 `service_port=<port>`；`port` 必须是 20000–29999。
 - 不写 `install_type`、`arch`。
 - `desc` 不能含换行；如果用户描述有换行，替换为空格。`desc` 支持 HTML；托管台的版本摘要用 `<br>` 分隔，应用中心按 HTML 渲染为多行。
-- 入口 `url` 固定 `/`，`port` 写十进制端口字符串。
+- 入口 `url` 为 `/`，设置入口路径时为 `<path>/`；`port` 写十进制端口字符串。
 - 图标：target 有自定义图标时用 `custom_icon_64/256`，否则用内置默认 64/256；`ui/config` 的 `icon` 固定 `images/icon_{0}.png`，`{0}` 原样写，由飞牛按 DPI 代入 64/256。
 - 图标只做「按长边缩放到 256 + 居中补成正方形」两件事（非正方形留透明边，保证整张图都在），不画圆角、不抠图、不铺底色，圆角完全交给显示方（飞牛桌面 / 托管台预览用 CSS `border-radius`）：内置默认图标是铺满整块的不透明方形图（`tools/gen-icons` 不再绘制圆角、不产生透明像素），用户上传与抓取的图标保留源图自带的 alpha，原样交给飞牛合成。
 
@@ -685,6 +689,7 @@ esac
 | GET | `/api/targets/{id}/log?lines=200` | 返回脱敏后的最近日志 |
 | POST | `/api/targets/{id}/test-target` | 测试连通性；不阻断保存；本机 LAN IP 会附带回环建议 |
 | POST | `/api/favicon` | 按需抓取目标的站点图标；返回 256 档 `icon_data`（data URL） |
+| POST | `/api/icon-url` | 按需下载 http(s) 图片地址，返回 256 档 `icon_data`；走目标拦截，最大 20MiB |
 | POST | `/api/icon-library` | 按显示名称/appname 在 dashboard-icons 查图标；返回 `{icon_data, slug}` |
 | POST | `/api/icon-file` | 按 NAS 绝对路径读取并归一化图标；返回 `{icon_data, path}` |
 | GET | `/api/nas-files?path=` | 浏览存储空间里的文件夹与图片；返回 `{path, parent, roots, entries}` |
