@@ -197,6 +197,12 @@ a.btn:hover { text-decoration: none; }
 
 .list-bar .head-actions .btn { min-height: 34px; }
 
+/* List sort controls */
+.sort-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.sort-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.sort-group { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.sort-btn.active { background: var(--accent-soft); border-color: #ecc9b6; color: var(--accent-ink); }
+
 /* Table */
 .table-wrap { width: 100%; }
 table { width: 100%; border-collapse: collapse; }
@@ -708,6 +714,10 @@ pre.log {
   .tab .count { min-width: 20px; }
   .head-actions { width: 100%; justify-content: flex-end; padding-bottom: 0; margin-bottom: 12px; }
   .head-actions .btn { min-height: 44px; flex: 0 0 auto; width: calc((100% - 16px) / 3); }
+  .sort-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .sort-label { display: none; }
+  .sort-group { display: contents; }
+  .sort-btn { width: 100%; padding-left: 4px; padding-right: 4px; }
 
   /* Rows become route cards. */
   .table-wrap { overflow: visible; }

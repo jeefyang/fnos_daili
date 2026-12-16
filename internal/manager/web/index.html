@@ -41,6 +41,15 @@
     </div>
 
     <div id="tabManaged">
+      <div class="sort-bar" id="sortBar">
+        <span class="sort-label">排序</span>
+        <div class="sort-group" id="sortGroup" role="group" aria-label="排序方式">
+          <button class="btn sm sort-btn" data-sort="name" type="button" aria-pressed="false">名字排序</button>
+          <button class="btn sm sort-btn active" data-sort="created" type="button" aria-pressed="true">最新添加</button>
+          <button class="btn sm sort-btn" data-sort="updated" type="button" aria-pressed="false">最近修改</button>
+        </div>
+        <button class="btn sm sort-btn" id="sortReverse" type="button" aria-pressed="false">倒序</button>
+      </div>
       <div class="panel sheet">
         <div id="selectionBar" class="selection-bar" style="display:none"></div>
         <div id="listBody"></div>

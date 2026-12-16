@@ -61,7 +61,7 @@ go run ./cmd/build-fpk \
 
 ```bash
 make manager
-# 产物：dist/daili.manager-1.6.2.fpk
+# 产物：dist/daili.manager-1.7.0.fpk
 ```
 
 等价地，也可以手动交叉编译 `./cmd/manager` 与 `./cmd/proxy`，再运行：
@@ -70,7 +70,7 @@ make manager
 go run ./cmd/build-manager \
   --manager-bin dist/manager-linux-amd64 \
   --proxy-bin dist/proxy-linux-amd64 \
-  --out dist/daili.manager-1.6.2.fpk
+  --out dist/daili.manager-1.7.0.fpk
 ```
 
 托管台的 `config/privilege` 是 `run-as root`，因为它要调用 `appcenter-cli`；代理应用仍是 `run-as package`。
@@ -80,7 +80,7 @@ go run ./cmd/build-manager \
 先装托管台，再从它的界面建代理；也可以手工装任意代理包。把 fpk 传到 NAS，以 root 执行：
 
 ```bash
-sudo appcenter-cli install-fpk -v 1 /path/to/daili.manager-1.6.2.fpk
+sudo appcenter-cli install-fpk -v 1 /path/to/daili.manager-1.7.0.fpk
 sudo appcenter-cli list
 ```
 
@@ -103,6 +103,8 @@ sudo appcenter-cli list
   （需先在 FN Connect 里发布该应用，规则见 [docs/research/fnos-fnconnect-entry-url.md](docs/research/fnos-fnconnect-entry-url.md)）。
 
 编辑已有应用会从第 1 步开始，目标地址可改；保存即重新打包并重装，appname 与入口端口保持不变。
+
+列表顶部可以切换排序：“名字排序”“最新添加”（默认，最近创建的在前）“最近修改”，以及“倒序”反转当前顺序；选择存在浏览器本地。
 
 列表每行保留“打开 / 编辑 / 安装”和“更多”：暂停与启动、隐藏/显示桌面、重新应用、回滚、下载、导出、日志、删除都在“更多”里。暂停会调用 `appcenter-cli stop`，入口暂时不可用；隐藏桌面切换入口的 `no_display`，已安装应用会重新打包并重装（期间短暂停止），草稿只保存设置。
 

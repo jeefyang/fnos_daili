@@ -25,6 +25,8 @@
     iconURL: '',
     importPlan: null,
     listTab: 'managed',
+    sortKey: 'created',
+    sortReverse: false,
     selected: {},
     busy: {},
     settings: { appname_prefix: 'proxy.', appname_suffix: '' },
@@ -299,11 +301,65 @@
       '</div>';
   }
 
+  function sortTime(s) {
+    var t = Date.parse(s || '');
+    return isNaN(t) ? 0 : t;
+  }
+
+  function sortCompare(a, b) {
+    var av = a.spec || {}, bv = b.spec || {};
+    var ar = a.runtime || {}, br = b.runtime || {};
+    if (state.sortKey === 'name') {
+      return String(av.display_name || '').localeCompare(String(bv.display_name || ''), 'zh') ||
+        String(av.appname || '').localeCompare(String(bv.appname || ''));
+    }
+    if (state.sortKey === 'updated') {
+      return sortTime(br.updated_at) - sortTime(ar.updated_at);
+    }
+    return sortTime(br.created_at) - sortTime(ar.created_at);
+  }
+
+  function sortTargets(list) {
+    var arr = list.slice();
+    arr.sort(function (a, b) {
+      var c = sortCompare(a, b);
+      if (c !== 0) return state.sortReverse ? -c : c;
+      return String((a.spec || {}).appname || '').localeCompare(String((b.spec || {}).appname || ''));
+    });
+    return arr;
+  }
+
+  function renderSortBar() {
+    var btns = document.querySelectorAll('#sortGroup [data-sort]');
+    for (var i = 0; i < btns.length; i++) {
+      var on = btns[i].getAttribute('data-sort') === state.sortKey;
+      btns[i].classList.toggle('active', on);
+      btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    var rev = $('sortReverse');
+    if (rev) {
+      rev.classList.toggle('active', state.sortReverse);
+      rev.setAttribute('aria-pressed', state.sortReverse ? 'true' : 'false');
+    }
+  }
+
+  function setSort(key, reverse) {
+    if (key !== 'name' && key !== 'created' && key !== 'updated') return;
+    state.sortKey = key;
+    state.sortReverse = !!reverse;
+    try {
+      localStorage.setItem('daili.sort', JSON.stringify({ key: state.sortKey, reverse: state.sortReverse }));
+    } catch (e) {}
+    renderSortBar();
+    if (window.__lastList) renderList(window.__lastList);
+  }
+
   function renderList(data) {
     closeActionMenu();
     window.__lastList = data;
     var targets = data.targets || [];
     window.__lastTargets = targets;
+    var shown = sortTargets(targets);
     var un = data.unmanaged || [];
     if ($('managedCount')) $('managedCount').textContent = targets.length;
     if ($('unmanagedCount')) $('unmanagedCount').textContent = un.length;
@@ -314,7 +370,7 @@
       var b = $('emptyNew');
       if (b) b.addEventListener('click', function () { startNew(); });
     } else {
-      var rows = targets.map(function (t) {
+      var rows = shown.map(function (t) {
         var sp = t.spec, rt = t.runtime || {};
         var st = statusInfo(rt.state);
         var busy = state.busy[sp.id] || '';
@@ -403,6 +459,7 @@
     var managed = name === 'managed';
     if ($('importBtn')) $('importBtn').style.display = managed ? '' : 'none';
     if ($('exportBtn')) $('exportBtn').style.display = managed ? '' : 'none';
+    if ($('sortBar')) $('sortBar').style.display = managed ? '' : 'none';
   }
 
   function findTarget(id) {
@@ -1846,6 +1903,14 @@
   }
 
   function init() {
+    try {
+      var savedSort = JSON.parse(localStorage.getItem('daili.sort') || 'null');
+      if (savedSort && (savedSort.key === 'name' || savedSort.key === 'created' || savedSort.key === 'updated')) {
+        state.sortKey = savedSort.key;
+        state.sortReverse = !!savedSort.reverse;
+      }
+    } catch (e) {}
+    renderSortBar();
     loadHealth();
     loadSettings();
     loadNetwork();
@@ -1871,6 +1936,13 @@
     if ($('listTabs')) $('listTabs').addEventListener('click', function (e) {
       var b = e.target.closest('.tab');
       if (b) switchListTab(b.getAttribute('data-ltab'));
+    });
+    if ($('sortGroup')) $('sortGroup').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-sort]');
+      if (b) setSort(b.getAttribute('data-sort'), state.sortReverse);
+    });
+    if ($('sortReverse')) $('sortReverse').addEventListener('click', function () {
+      setSort(state.sortKey, !state.sortReverse);
     });
     $('testBtn').addEventListener('click', testTarget);
     $('checkNameBtn').addEventListener('click', checkName);
