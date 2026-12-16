@@ -319,6 +319,42 @@ func TestEntryQueryRedirectsRoot(t *testing.T) {
 	}
 }
 
+func TestSchemeRedirectShowsHint(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://"+r.Host+"/login?next=%2F")
+		w.WriteHeader(http.StatusMovedPermanently)
+	}))
+	defer target.Close()
+	// The test target listens on http but the browser-facing host is http too;
+	// simulate the target's scheme upgrade by pointing at its host name with https.
+	s := newProxy(t, reverseConfig(t, target.URL, true))
+	resp := get(t, s, "/", nil)
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d body = %s", resp.StatusCode, body)
+	}
+	if loc := resp.Header.Get("Location"); loc != "" {
+		t.Fatalf("Location leaked to browser: %q", loc)
+	}
+	want := "https://" + strings.TrimPrefix(target.URL, "http://")
+	if !strings.Contains(string(body), "HTTPS") || !strings.Contains(string(body), want) {
+		t.Fatalf("body = %s, want hint mentioning %s", body, want)
+	}
+}
+
+func TestCrossHostRedirectPassesThrough(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://accounts.example.com/login")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer target.Close()
+	s := newProxy(t, reverseConfig(t, target.URL, true))
+	resp := get(t, s, "/", nil)
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "https://accounts.example.com/login" {
+		t.Fatalf("status = %d Location = %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
 func TestReverseStartupRejectsLoopback(t *testing.T) {
 	c := reverseConfig(t, "http://127.0.0.1:9", false)
 	if _, err := New(c, Options{}); err == nil {

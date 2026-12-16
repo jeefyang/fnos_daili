@@ -4,4 +4,4 @@ package version
 
 // Version is the daili.manager release. Bump it with every shipped change and
 // add the matching entry to CHANGELOG.md.
-const Version = "1.7.0"
+const Version = "1.8.0"

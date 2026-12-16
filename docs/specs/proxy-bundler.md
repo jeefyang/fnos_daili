@@ -573,7 +573,7 @@ esac
 7. `FlushInterval=-1`（每次写后 flush）；`ErrorHandler` 返回 502 通用页；`ErrorLog` 丢弃到自定义 logger。
 8. 不设总超时；不限制请求/响应 body；不二次压缩；`WriteTimeout=0`，`ReadHeaderTimeout=10s`，`IdleTimeout=90s`。
 9. `ModifyResponse`：
-   - `Location`：解析；相对路径原样；绝对/协议相对且 origin 等于 target 时，改写为 `entryPrefix + path + query + fragment`；其他 origin 原样。
+   - `Location`：解析；相对路径原样；绝对/协议相对且 origin 等于 target 时，改写为 `entryPrefix + path + query + fragment`；同主机但协议不同（如 `http` 目标返回 `https://` 跳转）时不透传绝对地址，改为 502 提示页（HTTP 目标提示改成 `https://…` 并勾选“跳过证书校验”，HTTPS 目标提示检查目标地址）；其他 origin 原样。
    - `Set-Cookie`：删除 `Domain`；路径按 §7.3 加前缀；保留 `Secure`/`HttpOnly`/`SameSite`。
    - 删除 `Strict-Transport-Security`、`Alt-Svc`、`Public-Key-Pins`、`Public-Key-Pins-Report-Only`。
    - 请求头 `Origin` 等于入口 origin 时改为 target origin；`Referer` 等于入口 origin 或以其开头时，把前缀换成 target origin。
@@ -687,7 +687,7 @@ esac
 | GET | `/api/packages?ids=a,b` | 把多个 target 的当前 fpk 打包成 zip 下载；重名自动加 `-N`，全部没有包时 404 |
 | GET | `/api/apps/{appname}/icon` | 读已安装应用的图标（安装目录 `ui/images/*.png`，优先 256 档，回退 `ICON_256.PNG`/`ICON.PNG`）；无图标 404 |
 | GET | `/api/targets/{id}/log?lines=200` | 返回脱敏后的最近日志 |
-| POST | `/api/targets/{id}/test-target` | 测试连通性；不阻断保存；本机 LAN IP 会附带回环建议 |
+| POST | `/api/targets/{id}/test-target` | 测试连通性；不阻断保存；本机 LAN IP 会附带回环建议，HTTP 目标要求 HTTPS 时附 `needs_https` 与 `https_target` |
 | POST | `/api/favicon` | 按需抓取目标的站点图标；返回 256 档 `icon_data`（data URL） |
 | POST | `/api/icon-url` | 按需下载 http(s) 图片地址，返回 256 档 `icon_data`；走目标拦截，最大 20MiB |
 | POST | `/api/icon-library` | 按显示名称/appname 在 dashboard-icons 查图标；返回 `{icon_data, slug}` |
@@ -717,7 +717,7 @@ esac
 - 导出文件 `{schema:1, exported_at, targets:[...]}`，每条的字段与导入接受的一致；默认把自定义图标以 256 档 PNG 的 data URL 写进 `icon`，并标 `icon_source: custom|default`；`basic_auth` 导出 `{username, password_hash}`（bcrypt），因此导回后口令保持原样，导出文件本身含口令哈希，按敏感文件保管。`port`/`state` 只作参考，导入时端口一律重新分配。
 - `settings` 的 prefix/suffix 各 ≤16 字节、合计 ≤24，只允许 ASCII 字母数字 `._-`；prefix 非空时首字符必须是字母或数字；用 `prefix+"app"+suffix` 过一遍 appname 校验。保存只影响新建时建议，已创建的 appname 已锁定。`dns_server` 是新建应用时预填的默认解析器（空 = 系统），只影响之后新建或重新保存的 target，不自动重装已装应用。
 - `network` 从 `X-Daili-Client-IP`（CGI shim 写入）→ `X-Forwarded-For` → `X-Real-IP` → `RemoteAddr` 取第一个合法 IP；私网/回环/链路本地为 `lan=true`，公网为 `false`，取不到为 null。仅用于入口提示，不参与鉴权。
-- `test-target` 用同一目标拦截；请求体可带 `dns_server`（该目标表单里的值）与 `allow_loopback`，缺省回退全局设置；返回 `{reachable, status, elapsed_ms, error, detail, local_target, loopback_ok, suggested_target}`；`error` 是稳定类别（`dns_timeout`、`dns_failure`、`connect_failed`、`loopback`、`port` 等），`detail` 是截断到 160 字节、去掉换行的底层错误，只用于排障，不含口令与请求头。测试超时 10s，掩码直连模式跳过目标拦截。反代模式下若目标是 NAS 本机 LAN IP，首次拨号失败后会再拨 `127.0.0.1` / `[::1]`；回环可达时返回 `local_target=true`、`loopback_ok=true` 与 `suggested_target`（仅 HTTP，避免 HTTPS 证书域名不匹配），前端据此显示“改用回环地址”。
+- `test-target` 用同一目标拦截；请求体可带 `dns_server`（该目标表单里的值）与 `allow_loopback`，缺省回退全局设置；返回 `{reachable, status, elapsed_ms, error, detail, local_target, loopback_ok, suggested_target, needs_https, https_target}`；`error` 是稳定类别（`dns_timeout`、`dns_failure`、`connect_failed`、`loopback`、`port` 等），`detail` 是截断到 160 字节、去掉换行的底层错误，只用于排障，不含口令与请求头。测试超时 10s，掩码直连模式跳过目标拦截。反代模式下若目标是 NAS 本机 LAN IP，首次拨号失败后会再拨 `127.0.0.1` / `[::1]`；回环可达时返回 `local_target=true`、`loopback_ok=true` 与 `suggested_target`（仅 HTTP，避免 HTTPS 证书域名不匹配），前端据此显示“改用回环地址”。反代模式下目标是 `http` 且 TCP 可达时，再发一次不跟随跳转的 HTTP `GET /`：返回 3xx 且 `Location` 指向同主机 `https://` 时，或 HTTP 无正常响应（含 400）而同端口 TLS 握手能成功（探测不校验证书）时，返回 `needs_https=true` 与 `https_target`（建议的 https origin），前端据此提示并给“改用 https://…”按钮；不自动改协议。
 - `start` / `stop` 只接受已安装状态：start 调用 `appcenter-cli start` 并等到 `running`（最长 60s），stop 调用 `appcenter-cli stop`；结果写回 runtime state，CLI 错误原样映射为 502。
 - `desktop` 只切换已存 spec 的 `no_display`：已安装应用会触发一次完整的重新打包/卸载/安装（异步，返回 `operation_id`），草稿只落盘；操作进行中返回 409。列表按钮据此显示“隐藏桌面 / 显示桌面”。
 - `appnames/check` 规则：正则、保留名、state 冲突、`appcenter-cli list` 冲突。
@@ -919,7 +919,7 @@ T2 的“端口 bind 预检”恢复：代理入口使用独立端口，分配�
 11. ARM 包需在 ARM 构建；v1 先发 x86。
 12. 目标 DNS 在创建时失败仍允许保存；运行时每次拨号重新解析并拦截。
 13. 自指绝对 URL 的取舍见第 6 条；`docs/research/compat-matrix.md` 记录各站点的实测计数。
-14. 目标返回跨 origin 的 3xx（如 gitlab.com → about.gitlab.com、http → 另一个 host 的 https）时不改 `Location`，浏览器直接离开入口；只有与目标完全同 scheme+host 的绝对 `Location` 才被改写成路径。
+14. 目标返回跨 origin 的 3xx（如 gitlab.com → about.gitlab.com）时不改 `Location`，浏览器直接离开入口；同 scheme+host 的绝对 `Location` 改写成路径；同主机但 http↔https 协议不同的跳转不透传，改为 502 提示页并给出应改用的目标地址（否则会把目标地址——例如 `https://127.0.0.1:…`——交给浏览器，使其绕过代理）。
 15. 站点大量使用 CDN/多子域资源时（github 的 `github.githubassets.com`），资源由浏览器直连 CDN，不走代理；这不影响页面渲染，但代理看不到这部分流量。
 
 ## 14. 决议映射

@@ -309,6 +309,12 @@ func (h *Handler) newReverseProxy() *httputil.ReverseProxy {
 		FlushInterval:  -1,
 		ModifyResponse: h.modifyResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			var schemeErr *redirectSchemeError
+			if errors.As(err, &schemeErr) {
+				h.logger.Printf("%s %v", requestID(r), schemeErr)
+				writeError(w, requestID(r), http.StatusBadGateway, schemeErr.userMessage())
+				return
+			}
 			h.logger.Printf("%s upstream error: %v", requestID(r), err)
 			writeError(w, requestID(r), http.StatusBadGateway, "Upstream request failed")
 		},
@@ -390,7 +396,9 @@ func (h *Handler) modifyResponse(resp *http.Response) error {
 			resp.Header.Set("X-Request-Id", id)
 		}
 	}
-	h.rewriteLocation(resp)
+	if err := h.rewriteLocation(resp); err != nil {
+		return err
+	}
 	h.rewriteCookies(resp)
 	for _, key := range []string{
 		"Strict-Transport-Security",
@@ -403,23 +411,53 @@ func (h *Handler) modifyResponse(resp *http.Response) error {
 	return nil
 }
 
-func (h *Handler) rewriteLocation(resp *http.Response) {
+// redirectSchemeError is returned when the target redirects to its own host
+// on the other scheme, e.g. an http target that insists on https. Passing that
+// absolute Location through would send the browser to the target host (often a
+// loopback address), leaving the proxy, so the user gets a fix-it page instead.
+type redirectSchemeError struct {
+	from string
+	to   string
+}
+
+func (e *redirectSchemeError) Error() string {
+	return "target redirects " + e.from + " -> " + e.to
+}
+
+func (e *redirectSchemeError) userMessage() string {
+	if strings.EqualFold(strings.SplitN(e.to, "://", 2)[0], "https") {
+		return "目标要求 HTTPS：请把此应用的目标地址改为 " + e.to + " 后重新保存；自签证书请勾选“跳过 HTTPS 证书校验”。"
+	}
+	return "目标跳转到了 " + e.to + "，与当前目标 " + e.from + " 的协议不一致，请检查目标地址。"
+}
+
+func (h *Handler) rewriteLocation(resp *http.Response) error {
 	location := resp.Header.Get("Location")
 	if location == "" {
-		return
+		return nil
 	}
 	u, err := url.Parse(location)
 	if err != nil {
-		return
+		return nil
 	}
-	if u.Scheme == "" && u.Host == "" {
-		return
+	if u.Host == "" {
+		return nil
 	}
-	if !strings.EqualFold(u.Host, h.target.Host) {
-		return
+	scheme := u.Scheme
+	if scheme == "" {
+		scheme = h.target.Scheme
 	}
-	if u.Scheme != "" && !strings.EqualFold(u.Scheme, h.target.Scheme) {
-		return
+	if !strings.EqualFold(scheme, h.target.Scheme) {
+		if (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) && sameHostName(u, h.target) {
+			return &redirectSchemeError{
+				from: h.target.Scheme + "://" + h.target.Host,
+				to:   strings.ToLower(scheme) + "://" + u.Host,
+			}
+		}
+		return nil
+	}
+	if !sameTargetOrigin(u, h.target, scheme) {
+		return nil
 	}
 	clean := u.Path
 	if clean == "" {
@@ -431,6 +469,31 @@ func (h *Handler) rewriteLocation(resp *http.Response) {
 	u.Path = h.prefix + clean
 	u.RawPath = ""
 	resp.Header.Set("Location", u.String())
+	return nil
+}
+
+func sameHostName(u, target *url.URL) bool {
+	return strings.EqualFold(u.Hostname(), target.Hostname())
+}
+
+func sameTargetOrigin(u, target *url.URL, scheme string) bool {
+	if strings.EqualFold(u.Host, target.Host) {
+		return true
+	}
+	if !sameHostName(u, target) {
+		return false
+	}
+	return schemePort(scheme, u.Port()) == schemePort(target.Scheme, target.Port())
+}
+
+func schemePort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	if strings.EqualFold(scheme, "https") {
+		return "443"
+	}
+	return "80"
 }
 
 func (h *Handler) rewriteCookies(resp *http.Response) {

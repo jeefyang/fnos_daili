@@ -566,9 +566,10 @@ func (s *Service) handleTestTarget(w http.ResponseWriter, r *http.Request) {
 	if p := u.Port(); p != "" {
 		port, _ = strconv.Atoi(p)
 	}
-	res := map[string]any{"reachable": false, "status": 0, "elapsed_ms": 0, "error": "", "detail": "", "local_target": false, "loopback_ok": false, "suggested_target": ""}
+	res := map[string]any{"reachable": false, "status": 0, "elapsed_ms": 0, "error": "", "detail": "", "local_target": false, "loopback_ok": false, "suggested_target": "", "needs_https": false, "https_target": ""}
 	localTarget := s.isLocalIP(u.Hostname())
 	res["local_target"] = localTarget
+	var outbound *guard.Guard
 	if body.Mode != "direct" {
 		g := guard.Guard{AllowLoopback: body.AllowLoopback}
 		dnsServer := strings.TrimSpace(body.DNSServer)
@@ -589,6 +590,7 @@ func (s *Service) handleTestTarget(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, res)
 			return
 		}
+		outbound = &g
 	}
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
@@ -596,7 +598,7 @@ func (s *Service) handleTestTarget(w http.ResponseWriter, r *http.Request) {
 		res["error"] = "connect_failed"
 		res["detail"] = shortError(err)
 		s.logger.Printf("test-target %s: connect_failed (%s)", norm, res["detail"])
-		if body.Mode != "direct" && localTarget && u.Scheme == "http" {
+		if outbound != nil && localTarget && u.Scheme == "http" {
 			addr, perr := netip.ParseAddr(strings.Trim(u.Hostname(), "[]"))
 			if perr == nil {
 				lb := loopbackFor(addr.Unmap())
@@ -609,6 +611,12 @@ func (s *Service) handleTestTarget(w http.ResponseWriter, r *http.Request) {
 	} else {
 		conn.Close()
 		res["reachable"] = true
+		if outbound != nil && u.Scheme == "http" {
+			if httpsTarget, ok := detectTargetHTTPS(ctx, outbound, u, port); ok {
+				res["needs_https"] = true
+				res["https_target"] = httpsTarget
+			}
+		}
 	}
 	res["elapsed_ms"] = time.Since(start).Milliseconds()
 	writeJSON(w, http.StatusOK, res)

@@ -1563,7 +1563,23 @@
         allow_loopback: $('allow_loopback').checked
       }
     }).then(function (r) {
-      if (r.reachable) {
+      if (r.reachable && r.needs_https) {
+        var httpsTarget = r.https_target || '';
+        box.innerHTML = '<div class="alert warn">TCP 可达，但目标在 HTTP 上要求改用 HTTPS' +
+          (httpsTarget ? '（跳转到 <span class="mono">' + esc(httpsTarget) + '</span>）' : '') +
+          '。如果继续用 ' + esc($('target_url').value.trim()) + '，浏览器会被目标带走、绕过代理。' +
+          '<div class="detail">改用后如果打不开，请勾选“跳过 HTTPS 证书校验”（自签证书）。</div>' +
+          (httpsTarget ? '<div style="margin-top:8px"><button class="btn sm" id="useHTTPSBtn" type="button">改用 ' + esc(httpsTarget) + '</button></div>' : '') +
+          '</div>';
+        var useHTTPS = $('useHTTPSBtn');
+        if (useHTTPS) {
+          useHTTPS.addEventListener('click', function () {
+            $('target_url').value = httpsTarget;
+            onTargetInput();
+            testTarget();
+          });
+        }
+      } else if (r.reachable) {
         box.innerHTML = '<div class="alert ok">TCP 可达，耗时 ' + r.elapsed_ms + ' ms。保存时仍会再做一次目标检查。</div>' +
           (r.local_target ? '<div class="detail">这是 NAS 的 LAN 地址；如果之后打不开，可以改用 127.0.0.1。</div>' : '');
       } else {
